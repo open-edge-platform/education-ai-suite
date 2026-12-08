@@ -40,7 +40,7 @@ runs for you and stores in `COMPOSE_PROFILES` in `.env`.
 
 | Service | Container | Image | Profile | Type | Role |
 |---|---|---|---|---|---|
-| `app` | `smart-classroom-app` | `intel/smart-classroom-app` | core | Long-running | The main backend. Serves the UI and the REST API, runs the audio pipeline, and hosts Content Search and Grading in-process. |
+| `app` | `smart-classroom-app` | `intel/smart-classroom-app` | core | Long-running | The main backend. Serves the UI and the REST API, runs the audio pipeline, and hosts Content Search in-process. |
 | `storage-permissions` | `sc-storage-permissions` | `python:3.12-slim` | core | One-shot | Creates `storage/smart-classroom` and `storage/content-search` and sets ownership for the `app` user (UID 10001). |
 | `metrics-collector` | `sc-metrics-collector` | `intel/retail-benchmark` | core | Long-running | Telemetry sidecar for CPU, GPU, NPU, memory, and power. Serves `/metrics` and `/platform-info`. Runs privileged with read-only host `/sys` mounts. |
 | `audio-analyzer` | `sc-audio-analyzer` | `intel/audio-analyzer` | `asr` | Long-running | Speech-to-text (Whisper or FunASR) and optional speaker diarization. Requests its model snapshots from `model-downloader` at startup; it does not download them itself. |
@@ -53,8 +53,8 @@ runs for you and stores in `COMPOSE_PROFILES` in `.env`.
 | `video-analytics` | `sc-video-analytics` | `intel/smart-classroom-video-analytics` | `va` | Long-running | DL Streamer pipeline engine for the front, back, and content camera pipelines. Control API on port 8020. |
 
 > [!NOTE]
-> Content Search (ChromaDB, file ingest, video preprocess, the search API) and Grading are **not** separate
-> containers. The `app` container starts them as child processes, and they listen on loopback only.
+> Content Search (ChromaDB, file ingest, video preprocess, the search API) is **not** a separate
+> container. The `app` container starts its services as child processes, and they listen on loopback only.
 > See [Services Inside the app Container](#services-inside-the-app-container).
 
 ### Features, Profiles, and Containers
@@ -63,7 +63,7 @@ runs for you and stores in `COMPOSE_PROFILES` in `.env`.
 |---|---|---|
 | `asr` | `asr` | `model-cache-permissions`, `model-downloader`, `audio-analyzer` |
 | `summary`, `mindmap`, `topic_segmentation` | `asr`, `text-gen` | `audio-analyzer`, plus the `text-gen` group |
-| `content_search`, `qa`, `grading` | `text-gen` | `model-cache-permissions`, `model-downloader`, `ovms-provision`, `ovms` |
+| `content_search`, `qa` | `text-gen` | `model-cache-permissions`, `model-downloader`, `ovms-provision`, `ovms` |
 | `video_analytics` | `va` | `va-model-provision`, `mediamtx`, `video-analytics` |
 
 The resulting container set for each profile (verified with `docker compose config --services`):
@@ -88,8 +88,8 @@ controlled by `STARTUP_MODELS_CONFIG` in `.env`, which `utils/compose_profiles.p
 
 ### Services Inside the app Container
 
-The `app` container runs these processes. Content Search and Grading start only when the matching feature is
-enabled. Except for the FastAPI backend on port 8000, they are not Compose services and are not published to the
+The `app` container runs these processes. The Content Search processes start only when the `content_search`
+feature is enabled. Except for the FastAPI backend on port 8000, they are not Compose services and are not published to the
 host.
 
 | Process | Port (loopback) | Started by | Purpose |
@@ -99,10 +99,9 @@ host.
 | ChromaDB | 9090 | `content_search/start_services.py` | Vector database |
 | File ingest and retrieve | 9990 | `content_search/start_services.py` | Document and media embedding, reranking (reranker on GPU) |
 | Video preprocess | 8001 | `content_search/start_services.py` | Video chunking and summarization with the VLM |
-| Grading API | 9012 | `GradingFeature` | Assignment grading |
 
-The browser reaches Content Search and Grading through the `app` reverse proxy on port 8000
-(`/api/v1/object`, `/api/v1/task`, `/api/v1/system`, and `/grading-api`).
+The browser reaches Content Search through the `app` reverse proxy on port 8000
+(`/api/v1/object`, `/api/v1/task`, and `/api/v1/system`). Grading is not available on Linux.
 
 ### Published Ports
 
@@ -110,7 +109,7 @@ Only these ports are reachable from the host. Everything else stays on the inter
 
 | Host port | Container | Purpose |
 |---|---|---|
-| `8000` | `app:8000` | Web UI, REST API, and same-origin proxy to Content Search, Grading, and the audio-analyzer WebSocket |
+| `8000` | `app:8000` | Web UI, REST API, and same-origin proxy to Content Search and the audio-analyzer WebSocket |
 | `9100` | `metrics-collector:9000` | Manual check of `/metrics` with `curl http://localhost:9100/metrics` |
 | `8200` | `model-downloader:8000` | Model downloader API |
 | `8554` | `mediamtx:8554` | RTSP publish and read |

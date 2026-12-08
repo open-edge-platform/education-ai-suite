@@ -38,7 +38,7 @@ The audio pipeline handles speech-to-text conversion and content summarization:
   Generates concise summaries of transcribed text using the OpenVINO™ LLM provider.
 
 - **Content Segmentation**
-  The LLM segments the transcript into 15–25 topic-based sections, each of which is encoded and indexed into the vector store. Users can then search lecture content by natural-language queries, retrieving the most relevant topic segments.
+  The LLM segments the transcript into 15–25 topic-based sections, each of which is encoded and indexed into the vector store. Users can then search lecture content by natural-language queries, retrieving the most relevant topic segments. When a session has both audio and video, segmentation runs only if their durations differ by no more than 10%; see `POST /content-segmentation` in the [API Reference](../dev-guide/api-reference.md#post-content-segmentation).
 
 ## Video Analytics Pipeline
 

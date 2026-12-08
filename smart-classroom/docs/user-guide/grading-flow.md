@@ -1,6 +1,8 @@
 # Grading Flow
 
 > [!IMPORTANT]
+> **Platform:** Grading is available on Windows only. The Linux (Docker) deployment does not include it.
+>
 > **Language requirement:** Grading currently supports Chinese exam papers only. Before using the
   Grading feature, make sure the `language` setting in the main program's `config.yaml` is set to
   `zh`, and enable the feature with `features.grading.enabled: true`.

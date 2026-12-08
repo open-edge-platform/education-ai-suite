@@ -36,6 +36,10 @@ Accepted file formats:
 
 > [!NOTE]
 > Search is enabled only after content segmentation.
+>
+> The audio file and the video files must be recordings of the same class. If the audio and video
+> durations differ by more than 10%, content segmentation does not run, the app reports a duration
+> mismatch, and topic search is not available for that session.
 
 ## Step 2: Audio Analysis and Video Streaming
 

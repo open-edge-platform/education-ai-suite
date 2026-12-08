@@ -41,7 +41,7 @@ The main features are as follows:
 ## Architecture
 
 - **Plug-and-play architecture** for integrating new ASR, LLM, and video analytics models
-- **API-first design** ready for frontend integration
+- **API-first design** ready for frontend integration; see the [API Reference](../dev-guide/api-reference.md)
 
 <!--hide_directive
 :::{toctree}
