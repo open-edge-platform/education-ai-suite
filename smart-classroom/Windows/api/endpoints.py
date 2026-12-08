@@ -104,14 +104,20 @@ def get_features(request: Request):
 
 
 @router.get("/performance-metrics")
-def get_summary_metrics(session_id: Optional[str] = Header(None, alias="session_id")):
+def get_summary_metrics(
+    x_session_id: Optional[str] = Header(None, pattern=PATH_SAFE_SESSION_ID),
+    # The header this endpoint took first. Proxies such as nginx drop header
+    # names with underscores by default, so it is kept only for old clients.
+    legacy_session_id: Optional[str] = Header(None, alias="session_id"),
+):
+    session_id = x_session_id or legacy_session_id
     project_config = RuntimeConfig.get_section("Project")
     location = project_config.get("location")
     name = project_config.get("name")
 
     if not session_id:
         return JSONResponse(
-            content={"error": "Missing required header: session_id"},
+            content={"error": "Missing required header: X-Session-ID"},
             status_code=status.HTTP_400_BAD_REQUEST
         )
     if not location or not name:

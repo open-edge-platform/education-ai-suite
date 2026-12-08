@@ -623,7 +623,7 @@ export async function getConfigurationMetrics(sessionId: string): Promise<any> {
     const res = await fetch(`${BASE_URL}/performance-metrics`, {
       method: "GET",
       headers: {
-        "session_id": sessionId,
+        "X-Session-ID": sessionId,
         "Accept": "application/json",
       },
     });
