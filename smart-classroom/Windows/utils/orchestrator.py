@@ -15,6 +15,7 @@ from utils.session_log import session_log_handler, bind_session
 from utils.stage_tracker import stage_tracker
 from utils.va_completion import save_va_outputs, va_pipeline_sources, wait_for_va_completion
 from components.va.va_pipeline_service import VideoAnalyticsPipelineService, PipelineOptions
+from components.asr_postprocess.session_correction import run_session_correction
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +186,7 @@ def _run_audio_chain(session_id: str, request: dict, stages: list,
     # reads them. `va` is absent: it runs on its own thread from _run_inner.
     runners = {
         FEATURE_STAGE["asr"]: (_transcribe, True),
+        FEATURE_STAGE["asr_correction"]: (lambda: run_session_correction(session_id), True),
         FEATURE_STAGE["summary"]: (lambda: _drain(pipeline.run_summarizer()), True),
         FEATURE_STAGE["mindmap"]: (pipeline.run_mindmap, False),
         FEATURE_STAGE["topic_segmentation"]: (pipeline.run_content_segmentation, False),

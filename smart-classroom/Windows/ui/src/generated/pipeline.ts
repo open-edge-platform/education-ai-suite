@@ -5,10 +5,10 @@
 // Written by Scripts/gen_catalog.py from utils/pipeline_catalog.py. Edit there and re-run it.
 
 /** Every feature the backend can expose. */
-export type FeatureId = 'asr' | 'summary' | 'mindmap' | 'topic_segmentation' | 'video_analytics' | 'board_ocr' | 'content_search' | 'qa' | 'grading' | 'report';
+export type FeatureId = 'asr' | 'asr_correction' | 'summary' | 'mindmap' | 'topic_segmentation' | 'video_analytics' | 'board_ocr' | 'content_search' | 'qa' | 'grading' | 'report';
 
 /** The pipeline stages the session API knows about. */
-export type SessionStage = 'transcribe' | 'summarize' | 'mindmap' | 'va' | 'segmentation' | 'report';
+export type SessionStage = 'transcribe' | 'correct' | 'summarize' | 'mindmap' | 'va' | 'segmentation' | 'report';
 
 /** The source a stage needs to be worth declaring. */
 export type PipelineInput = 'audio' | 'video';
@@ -16,17 +16,18 @@ export type PipelineInput = 'audio' | 'video';
 /** The screen a feature belongs to, for the app's auto-switch. */
 export type FeatureScreen = 'content_search' | 'grading' | 'main';
 
-export const FEATURE_IDS: readonly FeatureId[] = ['asr', 'summary', 'mindmap', 'topic_segmentation', 'video_analytics', 'board_ocr', 'content_search', 'qa', 'grading', 'report'];
+export const FEATURE_IDS: readonly FeatureId[] = ['asr', 'asr_correction', 'summary', 'mindmap', 'topic_segmentation', 'video_analytics', 'board_ocr', 'content_search', 'qa', 'grading', 'report'];
 
 /**
  * Stage order, as the backend runs them. A session's table always carries every
  * one; the stages it did not declare are 'skipped' rather than absent.
  */
-export const STAGE_ORDER: readonly SessionStage[] = ['transcribe', 'summarize', 'mindmap', 'va', 'segmentation', 'report'];
+export const STAGE_ORDER: readonly SessionStage[] = ['transcribe', 'correct', 'summarize', 'mindmap', 'va', 'segmentation', 'report'];
 
 /** The stage each feature owns. Features without one are absent. */
 export const FEATURE_STAGE: Readonly<Partial<Record<FeatureId, SessionStage>>> = {
   asr: 'transcribe',
+  asr_correction: 'correct',
   summary: 'summarize',
   mindmap: 'mindmap',
   topic_segmentation: 'segmentation',
@@ -37,6 +38,7 @@ export const FEATURE_STAGE: Readonly<Partial<Record<FeatureId, SessionStage>>> =
 /** The feature that owns each stage. */
 export const STAGE_FEATURE: Readonly<Record<SessionStage, FeatureId>> = {
   transcribe: 'asr',
+  correct: 'asr_correction',
   summarize: 'summary',
   mindmap: 'mindmap',
   segmentation: 'topic_segmentation',
@@ -50,9 +52,10 @@ export const STAGE_FEATURE: Readonly<Record<SessionStage, FeatureId>> = {
  */
 export const STAGE_RUN_AFTER: Readonly<Record<SessionStage, readonly SessionStage[]>> = {
   transcribe: [],
-  summarize: ['transcribe'],
+  correct: ['transcribe'],
+  summarize: ['transcribe', 'correct'],
   mindmap: ['summarize'],
-  segmentation: ['transcribe', 'summarize', 'mindmap', 'va'],
+  segmentation: ['transcribe', 'correct', 'summarize', 'mindmap', 'va'],
   va: [],
   report: ['segmentation'],
 };
@@ -60,6 +63,7 @@ export const STAGE_RUN_AFTER: Readonly<Record<SessionStage, readonly SessionStag
 /** The input a stage needs before a session should declare it. */
 export const STAGE_INPUT: Readonly<Record<SessionStage, PipelineInput>> = {
   transcribe: 'audio',
+  correct: 'audio',
   summarize: 'audio',
   mindmap: 'audio',
   segmentation: 'audio',
@@ -69,13 +73,13 @@ export const STAGE_INPUT: Readonly<Record<SessionStage, PipelineInput>> = {
 
 /** Features grouped by the input they work from. */
 export const FEATURES_BY_INPUT: Readonly<Record<PipelineInput, readonly FeatureId[]>> = {
-  audio: ['asr', 'summary', 'mindmap', 'topic_segmentation', 'report'],
+  audio: ['asr', 'asr_correction', 'summary', 'mindmap', 'topic_segmentation', 'report'],
   video: ['video_analytics'],
 };
 
 /** Features grouped by the screen they belong to. */
 export const FEATURES_BY_SCREEN: Readonly<Record<FeatureScreen, readonly FeatureId[]>> = {
-  main: ['asr', 'summary', 'mindmap', 'topic_segmentation', 'video_analytics', 'report'],
+  main: ['asr', 'asr_correction', 'summary', 'mindmap', 'topic_segmentation', 'video_analytics', 'report'],
   content_search: ['content_search', 'qa'],
   grading: ['grading'],
 };

@@ -8,6 +8,7 @@
 // ENABLED; features/resolver.py auto-enables it at startup.
 const FEATURES = {
   asr: { label: 'Speech recognition', dependsOn: [], stage: 'transcribe', input: 'audio', screen: 'main' },
+  asr_correction: { label: 'Transcript correction', dependsOn: ['asr'], stage: 'correct', input: 'audio', screen: 'main' },
   summary: { label: 'Summary', dependsOn: ['asr'], stage: 'summarize', input: 'audio', screen: 'main' },
   mindmap: { label: 'Mind map', dependsOn: ['summary'], stage: 'mindmap', input: 'audio', screen: 'main' },
   topic_segmentation: { label: 'Topic segmentation', dependsOn: ['asr', 'content_search'], stage: 'segmentation', input: 'audio', screen: 'main' },
@@ -21,7 +22,8 @@ const FEATURES = {
 
 // Feature id -> every feature whose presence drags it in, however deep.
 const REQUIRED_BY = {
-  asr: ['summary', 'mindmap', 'topic_segmentation', 'report'],
+  asr: ['asr_correction', 'summary', 'mindmap', 'topic_segmentation', 'report'],
+  asr_correction: [],
   summary: ['mindmap', 'report'],
   mindmap: ['report'],
   topic_segmentation: ['report'],
@@ -34,6 +36,6 @@ const REQUIRED_BY = {
 };
 
 // Every pipeline stage, in run order.
-const STAGE_ORDER = ['transcribe', 'summarize', 'mindmap', 'va', 'segmentation', 'report'];
+const STAGE_ORDER = ['transcribe', 'correct', 'summarize', 'mindmap', 'va', 'segmentation', 'report'];
 
 module.exports = { FEATURES, REQUIRED_BY, STAGE_ORDER };

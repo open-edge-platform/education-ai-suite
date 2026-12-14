@@ -1,0 +1,7 @@
+About the reference text: below is the text shown on the screen or board during the same period (from OCR, which may itself contain a few errors).
+Teachers and students often read aloud what is on the screen. If a transcript line is clearly reading a sentence from the reference text,
+fix its misrecognized words to match the reference spelling (especially names, titles and quotations); check lines unrelated to the reference as usual.
+
+Reference text (screen/board OCR from the same period):
+{reference}
+
