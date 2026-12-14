@@ -111,7 +111,7 @@
         "title": "Grading"
       },
       "recording": {
-        "detail": "Transcription, summary, mind map and topic segmentation of a lesson, and the class report.",
+        "detail": "Transcription, transcript correction, summary, mind map and topic segmentation of a lesson, and the class report.",
         "title": "Classroom recording"
       },
       "search": {
@@ -331,6 +331,7 @@
       "generatingMindmap": "Generating MindMap",
       "streamingSummary": "Streaming summary",
       "loadingTranscript": "Streaming transcript",
+      "correctingTranscript": "Correcting transcript",
       "analyzingAudio": "Analyzing audio",
       "summaryReady": "Summary ready",
       "mindmapReady": "MindMap Ready",
@@ -978,6 +979,7 @@
     "topic": "Topic",
     "stageName": {
       "transcribe": "Transcript",
+      "correct": "Transcript correction",
       "summarize": "Summary",
       "mindmap": "Mind map",
       "va": "Video analytics",

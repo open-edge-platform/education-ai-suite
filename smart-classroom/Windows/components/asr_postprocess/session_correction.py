@@ -20,11 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence
 
-from components.asr_postprocess.corrector import (
-    CorrectionResult,
-    TranscriptCorrector,
-    load_board_ocr_records,
-)
+from components.asr_postprocess.corrector import CorrectionResult, TranscriptCorrector
 from utils.session_paths import SessionPaths
 
 logger = logging.getLogger(__name__)
@@ -138,8 +134,6 @@ def correct_session(
     generate: Callable[[str], str],
     language: Optional[str],
     batch_size: int = 40,
-    use_board_ocr: bool = True,
-    max_reference_chars: int = 1200,
 ) -> CorrectionResult:
     """Correct ``session_id``'s transcript files; raises FileNotFoundError when
     the session has no timestamped transcript."""
@@ -149,20 +143,9 @@ def correct_session(
 
     originals = _load_originals(session_id, _previous_output_sha(session_id))
     segments = parse_timestamped_transcript(originals[ts_path])
-    ocr_records = []
-    if use_board_ocr:
-        ocr_records = load_board_ocr_records(SessionPaths.board_ocr_dir(session_id) / "board_ocr.txt")
 
-    corrector = TranscriptCorrector(
-        generate,
-        language=language,
-        batch_size=batch_size,
-        max_reference_chars=max_reference_chars,
-    )
-    result = corrector.correct(
-        [{"start": s.start, "end": s.end, "text": s.text} for s in segments],
-        ocr_records,
-    )
+    corrector = TranscriptCorrector(generate, language=language, batch_size=batch_size)
+    result = corrector.correct([{"start": s.start, "end": s.end, "text": s.text} for s in segments])
 
     output_ts = originals[ts_path]
     for path, original in originals.items():
@@ -173,7 +156,6 @@ def correct_session(
 
     report = result.to_dict()
     report["segments"] = len(segments)
-    report["ocr_frames"] = len(ocr_records)
     report["output_sha256"] = _sha256(output_ts)
     _write(SessionPaths.asr_corrections_path(session_id),
            json.dumps(report, ensure_ascii=False, indent=2))
@@ -189,12 +171,25 @@ def result_status(result: CorrectionResult) -> str:
     return "partial" if result.failed_batches else "done"
 
 
+def _record_metrics(session_id: str, status: str, result: Optional[CorrectionResult]) -> None:
+    from utils.storage_manager import StorageManager
+
+    StorageManager.update_csv(
+        path=str(SessionPaths.metrics_path(session_id)),
+        new_data={
+            "performance.asr_correction_status": status,
+            "performance.asr_correction_time": round(result.elapsed_sec, 4) if result else 0,
+            "performance.asr_correction_edits": len(result.applied) if result else 0,
+            "performance.asr_correction_rejected": len(result.rejected) if result else 0,
+        },
+    )
+
+
 def run_session_correction(session_id: str) -> CorrectionResult:
     """correct_session() with the configured LLM and settings."""
     from model_manager import ModelManager
     from utils.config_loader import config
     from utils.processing_stats import stage_scope
-    from utils.storage_manager import StorageManager
 
     settings = getattr(config, "asr_correction", None)
     text_gen = ModelManager.instance().text_gen()
@@ -209,16 +204,25 @@ def run_session_correction(session_id: str) -> CorrectionResult:
             generate,
             language=getattr(config.app, "language", "en"),
             batch_size=int(getattr(settings, "batch_size", 40) or 40),
-            use_board_ocr=bool(getattr(settings, "use_board_ocr", True)),
-            max_reference_chars=int(getattr(settings, "max_reference_chars", 1200) or 1200),
         )
-    StorageManager.update_csv(
-        path=str(SessionPaths.metrics_path(session_id)),
-        new_data={
-            "performance.asr_correction_status": result_status(result),
-            "performance.asr_correction_time": round(result.elapsed_sec, 4),
-            "performance.asr_correction_edits": len(result.applied),
-            "performance.asr_correction_rejected": len(result.rejected),
-        },
-    )
+    _record_metrics(session_id, result_status(result), result)
+    return result
+
+
+def run_session_correction_isolated(session_id: str, stage) -> Optional[CorrectionResult]:
+    """run_session_correction() for a pipeline: any failure is logged and
+    reported on ``stage`` (a StageHandle), never raised, so the stages after it
+    go on with the transcript as ASR wrote it."""
+    try:
+        result = run_session_correction(session_id)
+    except Exception as exc:
+        logger.exception(f"Transcript correction failed for {session_id}; continuing with the ASR transcript")
+        stage.fail(exc)
+        try:
+            _record_metrics(session_id, "failed", None)
+        except Exception:
+            logger.warning(f"Cannot record correction metrics for {session_id}", exc_info=True)
+        return None
+    if result_status(result) == "failed":
+        stage.fail(RuntimeError("every correction batch failed"))
     return result

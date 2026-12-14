@@ -42,7 +42,7 @@ def correct_transcript(request: TranscriptCorrectionRequest):
         "failed_batches": result.failed_batches,
         "elapsed_sec": round(result.elapsed_sec, 3),
         "applied": [
-            {key: edit[key] for key in ("id", "start", "wrong", "right", "ocr_supported")}
+            {key: edit[key] for key in ("id", "start", "wrong", "right")}
             for edit in result.applied
         ],
         "rejected": len(result.rejected),

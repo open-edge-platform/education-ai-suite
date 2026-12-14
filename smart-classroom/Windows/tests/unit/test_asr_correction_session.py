@@ -129,18 +129,67 @@ def test_missing_transcript_raises(tmp_path, monkeypatch):
         sc.correct_session(SID, _llm(), "zh")
 
 
-def test_board_ocr_reference_is_optional(session):
+def test_prompt_never_carries_board_ocr(session):
     ocr = SessionPaths.board_ocr_dir(SID)
     ocr.mkdir()
     (ocr / "board_ocr.txt").write_text(
         json.dumps({"frame": 1, "start": 0.0, "end": 9.0, "text": "我们要努力学习新的知识"}, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
-    with_ocr, without_ocr = [], []
-    sc.correct_session(SID, _llm(log=with_ocr), "zh")
-    sc.correct_session(SID, _llm(log=without_ocr), "zh", use_board_ocr=False)
-    assert "我们要努力学习新的知识" in with_ocr[0]
-    assert "我们要努力学习新的知识" not in without_ocr[0]
+    prompts = []
+    sc.correct_session(SID, _llm(log=prompts), "zh")
+    assert "我们要努力学习新的知识" not in prompts[0]
+    assert "ocr_frames" not in json.loads(_read(SessionPaths.asr_corrections_path(SID)))
+
+
+class _Stage:
+    def __init__(self):
+        self.errors = []
+
+    def fail(self, exc):
+        self.errors.append(exc)
+
+
+def test_isolated_run_swallows_errors_and_marks_the_stage_failed(monkeypatch):
+    metrics = []
+
+    def broken(sid):
+        raise RuntimeError("CL_OUT_OF_RESOURCES")
+
+    monkeypatch.setattr(sc, "run_session_correction", broken)
+    monkeypatch.setattr(sc, "_record_metrics", lambda sid, status, result: metrics.append(status))
+    stage = _Stage()
+    assert sc.run_session_correction_isolated(SID, stage) is None
+    assert [str(e) for e in stage.errors] == ["CL_OUT_OF_RESOURCES"]
+    assert metrics == ["failed"]
+
+
+def test_isolated_run_survives_a_metrics_failure_too(monkeypatch):
+    def broken(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(sc, "run_session_correction", broken)
+    monkeypatch.setattr(sc, "_record_metrics", broken)
+    stage = _Stage()
+    assert sc.run_session_correction_isolated(SID, stage) is None
+    assert len(stage.errors) == 1
+
+
+def test_isolated_run_marks_total_batch_failure_as_failed(monkeypatch):
+    result = CorrectionResult(texts=[], batches=2, failed_batches=2)
+    monkeypatch.setattr(sc, "run_session_correction", lambda sid: result)
+    stage = _Stage()
+    assert sc.run_session_correction_isolated(SID, stage) is result
+    assert len(stage.errors) == 1
+
+
+@pytest.mark.parametrize("failed", [0, 1])
+def test_isolated_run_leaves_a_usable_result_done(monkeypatch, failed):
+    result = CorrectionResult(texts=[], batches=2, failed_batches=failed)
+    monkeypatch.setattr(sc, "run_session_correction", lambda sid: result)
+    stage = _Stage()
+    assert sc.run_session_correction_isolated(SID, stage) is result
+    assert stage.errors == []
 
 
 @pytest.mark.parametrize("batches,failed,status", [(0, 0, "done"), (3, 0, "done"), (3, 1, "partial"), (3, 3, "failed")])
@@ -157,15 +206,14 @@ def client(monkeypatch):
 
 def test_endpoint_returns_applied_edits(client, monkeypatch):
     result = CorrectionResult(texts=["x"], batches=1, applied=[
-        {"id": 0, "start": 0, "wrong": "努隶", "right": "努力", "ocr_supported": False,
-         "before": "努隶", "after": "努力"},
+        {"id": 0, "start": 0, "wrong": "努隶", "right": "努力", "before": "努隶", "after": "努力"},
     ], rejected=[{"reason": "no-op"}])
     monkeypatch.setattr(asr_correction_feature, "run_session_correction", lambda sid: result)
     r = client.post("/correct-transcript", json={"session_id": SID})
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "done" and body["rejected"] == 1
-    assert body["applied"] == [{"id": 0, "start": 0, "wrong": "努隶", "right": "努力", "ocr_supported": False}]
+    assert body["applied"] == [{"id": 0, "start": 0, "wrong": "努隶", "right": "努力"}]
 
 
 def test_endpoint_404_without_transcript(client, monkeypatch):

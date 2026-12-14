@@ -129,8 +129,6 @@ mindmap:
 
 asr_correction:         # on/off lives in features.asr_correction; these are tuning knobs
   batch_size: 40        # transcript segments per LLM call
-  use_board_ocr: true   # pass time-aligned board OCR text as the reference when available
-  max_reference_chars: 1200
 
 audio_preprocessing:
   chunking: true # false: transcribe and diarize the whole recording in one pass, funasr/paraformer-zh only

@@ -267,6 +267,9 @@ const HeaderBar: React.FC<HeaderBarProps> = ({ featureGuard, onViewReport, onVie
       case 'transcribing':
         setAudioNotification(t('notifications.loadingTranscript'));
         break;
+      case 'correcting':
+        setAudioNotification(t('notifications.correctingTranscript'));
+        break;
       case 'summarizing':
         if (summaryLoading) {
           setAudioNotification(t('notifications.generatingSummary'));

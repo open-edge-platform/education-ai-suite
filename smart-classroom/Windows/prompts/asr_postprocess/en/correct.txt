@@ -16,7 +16,7 @@ Do not:
 Output only a JSON array with no explanation, in this format:
 [{{"id": id, "wrong": "wrong fragment from the line", "right": "corrected fragment"}}]
 
-{reference}Preceding lines (context only, do not edit):
+Preceding lines (context only, do not edit):
 {context}
 
 Transcript:

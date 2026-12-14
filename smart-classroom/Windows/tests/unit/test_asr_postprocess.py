@@ -7,8 +7,6 @@ import pytest
 from components.asr_postprocess.corrector import (
     TranscriptCorrector,
     check_edit,
-    load_board_ocr_records,
-    ocr_reference,
     parse_edits,
 )
 
@@ -58,7 +56,7 @@ def test_parse_edits_drops_non_object_items():
 
 
 def test_check_edit_accepts_homophone_fix():
-    assert check_edit("我们要努隶学习", "努隶", "努力", "", "zh") == (None, False)
+    assert check_edit("我们要努隶学习", "努隶", "努力", "zh") is None
 
 
 @pytest.mark.parametrize("text,wrong,right,reason", [
@@ -74,68 +72,15 @@ def test_check_edit_accepts_homophone_fix():
     ("改受", "改受", "改得非常好非常好", "too-large"),
 ])
 def test_check_edit_rejects(text, wrong, right, reason):
-    assert check_edit(text, wrong, right, "", "zh")[0] == reason
-
-
-def test_check_edit_allows_insertion_backed_by_reference():
-    reason, supported = check_edit("仔细品母亲的那句好好活", "好好活", "好好儿活", "母亲的那句“好好儿活”", "zh")
-    assert reason is None and supported
-
-
-def test_check_edit_single_char_in_reference_is_not_support():
-    reason, supported = check_edit("他的翅膀", "他", "它", "它飞走了", "zh")
-    assert reason is None and not supported
+    assert check_edit(text, wrong, right, "zh") == reason
 
 
 def test_check_edit_english_case_only_change_is_rejected():
-    assert check_edit("we study Light", "Light", "light", "", "en")[0] == "punctuation-only"
+    assert check_edit("we study Light", "Light", "light", "en") == "punctuation-only"
 
 
 def test_check_edit_english_limits_allow_longer_fragments():
-    assert check_edit("the class reprehensive said", "reprehensive", "representative", "", "en") == (None, False)
-
-
-def test_ocr_reference_selects_time_window_and_dedups():
-    records = [
-        {"start": 0.0, "end": 3.0, "text": "史铁生的秋天的怀念\n12"},
-        {"start": 3.0, "end": 6.0, "text": "A老师给我们上了史铁生的秋天的怀念"},
-        {"start": 100.0, "end": 103.0, "text": "这是另一页完全不同的内容"},
-    ]
-    ref = ocr_reference(records, -1.0, 10.0, "zh", 1000)
-    assert ref == "A老师给我们上了史铁生的秋天的怀念"
-
-
-def test_ocr_reference_open_ended_record_uses_its_start():
-    records = [{"start": 50.0, "end": None, "text": "仍然显示在屏幕上的文字"}]
-    assert ocr_reference(records, 40.0, 60.0, "zh", 1000) == "仍然显示在屏幕上的文字"
-    assert ocr_reference(records, 0.0, 10.0, "zh", 1000) == ""
-
-
-def test_ocr_reference_respects_char_budget():
-    records = [{"start": 0.0, "end": 3.0, "text": "第一行有足够多的汉字\n第二行也有足够多的汉字"}]
-    assert ocr_reference(records, 0.0, 3.0, "zh", 12) == "第一行有足够多的汉字"
-
-
-def test_ocr_reference_english_needs_three_words():
-    records = [{"start": 0.0, "end": 3.0, "text": "Page 12\nThe water cycle has four stages"}]
-    assert ocr_reference(records, 0.0, 3.0, "en", 1000) == "The water cycle has four stages"
-
-
-def test_load_board_ocr_records_skips_bad_lines(tmp_path):
-    path = tmp_path / "board_ocr.txt"
-    path.write_text(
-        '{"frame": 1, "start": 0.0, "end": 3.0, "text": "有效记录的文字"}\n'
-        "not json\n"
-        '{"frame": 2, "text": "no start time"}\n'
-        '{"frame": 3, "start": 3.0, "end": 6.0, "text": ""}\n',
-        encoding="utf-8",
-    )
-    records = load_board_ocr_records(path)
-    assert [r["frame"] for r in records] == [1]
-
-
-def test_load_board_ocr_records_missing_file(tmp_path):
-    assert load_board_ocr_records(tmp_path / "absent.txt") == []
+    assert check_edit("the class reprehensive said", "reprehensive", "representative", "en") is None
 
 
 def test_correct_applies_valid_edits_and_keeps_segments():
@@ -197,15 +142,10 @@ def test_correct_sequential_edits_on_one_segment():
     assert [r["reason"] for r in result.rejected] == ["not-in-text"]
 
 
-def test_correct_puts_ocr_reference_in_prompt_only_when_available():
-    segs = _segments("给我们上了实届生的秋天的怀念")
-    records = [{"start": 0.0, "end": 3.0, "text": "A老师给我们上了史铁生的秋天的怀念"}]
-    llm = ScriptedLLM(_reply((0, "实届生", "史铁生")), "[]")
-    result = TranscriptCorrector(llm, language="zh").correct(segs, records)
-    assert "史铁生的秋天的怀念" in llm.prompts[0]
-    assert result.applied[0]["ocr_supported"] is True
-    TranscriptCorrector(llm, language="zh").correct(segs)
-    assert "OCR" not in llm.prompts[1]
+def test_correct_prompt_has_no_reference_section():
+    llm = ScriptedLLM("[]")
+    TranscriptCorrector(llm, language="zh").correct(_segments("给我们上了实届生的秋天的怀念"))
+    assert "OCR" not in llm.prompts[0] and "{" not in llm.prompts[0].split("转录：")[-1]
 
 
 def test_correct_english_prompt_and_unknown_language_fallback():
