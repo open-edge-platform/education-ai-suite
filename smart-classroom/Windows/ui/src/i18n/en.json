@@ -986,6 +986,31 @@
       "segmentation": "Topic segmentation",
       "report": "Report"
     },
+    "corrections": {
+      "applied": "Applied",
+      "rejected": "Rejected",
+      "segments": "Segments",
+      "batches": "Batches",
+      "batchesFailed": "{{failed}} of {{total}} failed",
+      "appliedTitle": "Changes made to the transcript",
+      "noneApplied": "Nothing in the transcript was changed.",
+      "before": "Before",
+      "after": "After",
+      "rejectedTitle": "Proposed but not applied",
+      "wrong": "Text",
+      "right": "Proposed",
+      "reason": "Why not",
+      "reasons": {
+        "no-op": "No change",
+        "not-in-text": "Text not in the line",
+        "punctuation-only": "Punctuation only",
+        "too-large": "Change too large",
+        "deletion": "Removes words",
+        "insertion": "Adds words",
+        "malformed": "Unreadable proposal",
+        "out-of-batch": "Line outside the batch"
+      }
+    },
     "delete": "Delete",
     "confirmDelete": "Delete this session and every file it produced? This cannot be undone.",
     "markFailed": "Mark failed",

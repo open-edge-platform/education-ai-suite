@@ -1542,6 +1542,31 @@
       "segmentation": "内容分段",
       "report": "课堂报告"
     },
+    "corrections": {
+      "applied": "已采纳",
+      "rejected": "未采纳",
+      "segments": "片段数",
+      "batches": "批次",
+      "batchesFailed": "{{total}} 批中 {{failed}} 批失败",
+      "appliedTitle": "对转录文本所做的修改",
+      "noneApplied": "转录文本未做任何修改。",
+      "before": "修改前",
+      "after": "修改后",
+      "rejectedTitle": "模型提出但未采纳的修改",
+      "wrong": "原文",
+      "right": "建议改为",
+      "reason": "未采纳原因",
+      "reasons": {
+        "no-op": "没有改动",
+        "not-in-text": "原文中找不到该内容",
+        "punctuation-only": "仅改标点",
+        "too-large": "改动过大",
+        "deletion": "删除了文字",
+        "insertion": "添加了文字",
+        "malformed": "建议格式无法识别",
+        "out-of-batch": "不属于本批次的句子"
+      }
+    },
     "delete": "删除",
     "confirmDelete": "删除这条记录及其产生的全部文件？此操作不可撤销。",
     "markFailed": "标记为失败",

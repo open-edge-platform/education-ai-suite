@@ -14,6 +14,9 @@ import { correctTranscript } from '../../src/services/api';
 import { FeatureGuard } from '../../src/utils/featureGuards';
 import { declaredStages } from '../../src/utils/sessionStages';
 import { STAGE_RUN_AFTER } from '../../src/generated/pipeline';
+import { markAppliedEdit, parseCorrectionRecord } from '../../src/utils/correctionRecord';
+import en from '../../src/i18n/en.json';
+import zh from '../../src/i18n/zh.json';
 
 const processing = (): UIState => reducer(undefined, startProcessing());
 
@@ -104,5 +107,58 @@ describe('correctTranscript', () => {
     expect(await correctTranscript('s')).toBe(false);
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
     expect(await correctTranscript('s')).toBe(false);
+  });
+});
+
+describe('the correction record in the history', () => {
+  const record = {
+    batches: 4,
+    failed_batches: 1,
+    elapsed_sec: 36.392,
+    segments: 137,
+    applied: [
+      { id: 33, start: 84, wrong: '慧倾听', right: '会倾听', before: '慧倾听会合作呢。', after: '会倾听会合作呢。' },
+      { id: 101, start: 219, wrong: '七同学们好师', right: '同学们好老师', before: '七同学们好师，', after: '同学们好老师，' },
+    ],
+    rejected: [
+      { id: 9, start: 29, wrong: '你觉', right: '你觉得', reason: 'insertion' },
+      { edit: { wrong: 1 }, reason: 'malformed' },
+    ],
+  };
+
+  it('reads the counts and both lists', () => {
+    const parsed = parseCorrectionRecord(JSON.stringify(record));
+    expect(parsed.batches).toBe(4);
+    expect(parsed.failedBatches).toBe(1);
+    expect(parsed.segments).toBe(137);
+    expect(parsed.elapsedSec).toBeCloseTo(36.392);
+    expect(parsed.applied).toHaveLength(2);
+    expect(parsed.rejected.map((e) => e.reason)).toEqual(['insertion', 'malformed']);
+    expect(parsed.rejected[1].wrong).toBeUndefined();
+  });
+
+  it('tolerates missing lists and refuses a file that is not a record', () => {
+    expect(parseCorrectionRecord('{}')).toMatchObject({ applied: [], rejected: [] });
+    expect(() => parseCorrectionRecord('[]')).toThrow();
+    expect(() => parseCorrectionRecord('{"applied": [')).toThrow();
+  });
+
+  it('marks the changed span at the same place in both sentences', () => {
+    const [first, second] = parseCorrectionRecord(JSON.stringify(record)).applied;
+    expect(markAppliedEdit(first)).toEqual({
+      before: ['', '慧倾听', '会合作呢。'],
+      after: ['', '会倾听', '会合作呢。'],
+    });
+    expect(markAppliedEdit(second)?.after).toEqual(['', '同学们好老师', '，']);
+    expect(markAppliedEdit({ ...first, before: '别的句子' })).toBeNull();
+    expect(markAppliedEdit({ wrong: 'a', right: 'b' })).toBeNull();
+  });
+
+  it('has a label for every reason the corrector gives', () => {
+    const reasons = ['no-op', 'not-in-text', 'punctuation-only', 'too-large', 'deletion', 'insertion', 'malformed', 'out-of-batch'];
+    for (const locale of [en, zh]) {
+      const labels = (locale as { history: { corrections: { reasons: Record<string, string> } } }).history.corrections.reasons;
+      expect(Object.keys(labels).sort()).toEqual([...reasons].sort());
+    }
   });
 });

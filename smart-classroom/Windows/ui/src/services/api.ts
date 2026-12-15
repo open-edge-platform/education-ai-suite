@@ -1191,7 +1191,13 @@ export async function getSessionEvents(sessionId: string): Promise<StageEvent[]>
 }
 
 /** How a stage's output should be rendered, not what it is on disk. */
-export type SessionArtifactKind = 'transcript' | 'markdown' | 'mindmap' | 'topics' | 'stats';
+export type SessionArtifactKind =
+  | 'transcript'
+  | 'corrections'
+  | 'markdown'
+  | 'mindmap'
+  | 'topics'
+  | 'stats';
 
 export interface SessionArtifact {
   stage: string;
