@@ -69,8 +69,8 @@ const FEATURE_GROUPS = [
   {
     id: 'recording',
     label: 'Classroom recording',
-    detail: 'Transcription, summary, mind map and topic segmentation of a lesson, and the class report.',
-    features: ['asr', 'summary', 'mindmap', 'topic_segmentation', 'report'],
+    detail: 'Transcription, transcript correction, summary, mind map and topic segmentation of a lesson, and the class report.',
+    features: ['asr', 'asr_correction', 'summary', 'mindmap', 'topic_segmentation', 'report'],
   },
   {
     id: 'video',

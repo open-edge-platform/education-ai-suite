@@ -110,7 +110,7 @@
       "title": "评分"
     },
     "recording": {
-      "detail": "课程的转录、摘要、思维导图和主题分段，以及课堂报告。",
+      "detail": "课程的转录、转录纠错、摘要、思维导图和主题分段，以及课堂报告。",
       "title": "课堂录制"
     },
     "search": {
@@ -396,6 +396,11 @@
       "asr": {
         "enabled": {
           "label": "语音识别"
+        }
+      },
+      "asr_correction": {
+        "enabled": {
+          "label": "转录纠错"
         }
       },
       "summary": {
@@ -882,6 +887,7 @@
     "generatingMindmap": "正在生成思维导图",
     "streamingSummary": "正在传输摘要",
     "loadingTranscript": "正在加载转录",
+    "correctingTranscript": "正在纠正转录文本",
     "analyzingAudio": "正在分析音频",
     "summaryReady": "摘要准备就绪",
     "mindmapReady": "思维导图准备就绪",
@@ -1529,11 +1535,37 @@
     "topic": "主题",
     "stageName": {
       "transcribe": "转写文稿",
+      "correct": "转录纠错",
       "summarize": "课堂总结",
       "mindmap": "思维导图",
       "va": "视频分析",
       "segmentation": "内容分段",
       "report": "课堂报告"
+    },
+    "corrections": {
+      "applied": "已采纳",
+      "rejected": "未采纳",
+      "segments": "片段数",
+      "batches": "批次",
+      "batchesFailed": "{{total}} 批中 {{failed}} 批失败",
+      "appliedTitle": "对转录文本所做的修改",
+      "noneApplied": "转录文本未做任何修改。",
+      "before": "修改前",
+      "after": "修改后",
+      "rejectedTitle": "模型提出但未采纳的修改",
+      "wrong": "原文",
+      "right": "建议改为",
+      "reason": "未采纳原因",
+      "reasons": {
+        "no-op": "没有改动",
+        "not-in-text": "原文中找不到该内容",
+        "punctuation-only": "仅改标点",
+        "too-large": "改动过大",
+        "deletion": "删除了文字",
+        "insertion": "添加了文字",
+        "malformed": "建议格式无法识别",
+        "out-of-batch": "不属于本批次的句子"
+      }
     },
     "delete": "删除",
     "confirmDelete": "删除这条记录及其产生的全部文件？此操作不可撤销。",

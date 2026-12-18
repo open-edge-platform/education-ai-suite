@@ -10,7 +10,7 @@ export type Tab = 'transcripts' | 'summary' | 'mindmap';
 export type ProcessingMode = 'audio' | 'video-only' | 'microphone' | null;
 // 'no-devices' means the machine has no microphone; 'off' means it has one but
 // this session was started without audio (a camera-only recording).
-export type AudioStatus = 'idle' | 'checking' | 'ready' | 'recording' | 'processing' | 'transcribing' | 'summarizing' | 'mindmapping' | 'complete' | 'error' | 'no-devices' | 'off';
+export type AudioStatus = 'idle' | 'checking' | 'ready' | 'recording' | 'processing' | 'transcribing' | 'correcting' | 'summarizing' | 'mindmapping' | 'complete' | 'error' | 'no-devices' | 'off';
 
 export type ReportStatus = 'idle' | 'generating' | 'done' | 'error';
 export type VideoStatus = 'idle' | 'ready' | 'starting' | 'streaming' | 'stopping' | 'failed' | 'completed' | 'no-config'| 'playback';
@@ -50,6 +50,10 @@ export interface UIState {
   sessionRegistered: boolean;
   videoSessionId: string | null;
   uploadedAudioPath: string | null;
+  /** The transcript is finished and waits for /correct-transcript. */
+  shouldStartCorrection: boolean;
+  /** Whether the summary starts once the correction has settled. */
+  summaryAfterCorrection: boolean;
   shouldStartSummary: boolean;
   shouldStartMindmap: boolean;
   reportStatus: ReportStatus;
@@ -123,6 +127,8 @@ const initialState: UIState = {
   sessionRegistered: false,
   videoSessionId: null,
   uploadedAudioPath: null,
+  shouldStartCorrection: false,
+  summaryAfterCorrection: false,
   shouldStartSummary: false,
   reportStatus: 'idle',
   reportError: null,
@@ -174,6 +180,24 @@ const initialState: UIState = {
   csTags: [],
 };
 
+function startSummaryOrComplete(state: UIState, enableSummary: boolean) {
+  // Only enable summary if the feature is enabled in backend
+  if (enableSummary) {
+    state.summaryEnabled = true;
+    state.summaryLoading = true;
+    state.summaryComplete = false;
+    state.shouldStartSummary = true;
+    state.audioStatus = 'summarizing';
+    if (!state.autoSwitched) {
+      state.activeTab = 'summary';
+      state.autoSwitched = true;
+    }
+  } else {
+    // Summary feature disabled - mark as complete
+    state.audioStatus = 'complete';
+  }
+}
+
 const uiSlice = createSlice({
   name: 'ui',
   initialState,
@@ -192,6 +216,8 @@ const uiSlice = createSlice({
       state.sessionId = null;
       state.sessionRegistered = false;
       state.uploadedAudioPath = null;
+      state.shouldStartCorrection = false;
+      state.summaryAfterCorrection = false;
       state.shouldStartSummary = false;
       state.shouldStartMindmap = false;
       state.reportStatus = 'idle';
@@ -230,25 +256,31 @@ const uiSlice = createSlice({
       state.searchError = null;
     },
  
-    transcriptionComplete(state, action: PayloadAction<{ enableSummary: boolean }>) {
+    transcriptionComplete(
+      state,
+      action: PayloadAction<{ enableSummary: boolean; enableCorrection?: boolean }>,
+    ) {
       console.log('transcriptionComplete reducer called');
       state.transcriptionDone = true;
-      
-      // Only enable summary if the feature is enabled in backend
-      if (action.payload.enableSummary) {
-        state.summaryEnabled = true;
-        state.summaryLoading = true;
-        state.summaryComplete = false;
-        state.shouldStartSummary = true;
-        state.audioStatus = 'summarizing';
-        if (!state.autoSwitched) {
-          state.activeTab = 'summary';
-          state.autoSwitched = true;
-        }
-      } else {
-        // Summary feature disabled - mark as complete
-        state.audioStatus = 'complete';
+
+      if (action.payload.enableCorrection) {
+        state.shouldStartCorrection = true;
+        state.summaryAfterCorrection = action.payload.enableSummary;
+        state.audioStatus = 'correcting';
+        return;
       }
+      startSummaryOrComplete(state, action.payload.enableSummary);
+    },
+
+    clearCorrectionStartRequest(state) {
+      state.shouldStartCorrection = false;
+    },
+
+    /** Settled either way: a failed correction leaves the ASR transcript in place. */
+    correctionDone(state) {
+      state.shouldStartCorrection = false;
+      startSummaryOrComplete(state, state.summaryAfterCorrection);
+      state.summaryAfterCorrection = false;
     },
  
     clearSummaryStartRequest(state) {
@@ -666,6 +698,8 @@ export const {
   startProcessing,
   processingFailed,
   transcriptionComplete,
+  clearCorrectionStartRequest,
+  correctionDone,
   clearSummaryStartRequest,
   startReport,
   clearReportStartRequest,

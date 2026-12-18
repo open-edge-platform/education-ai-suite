@@ -28,7 +28,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 
 # The order every existing sessions.db row was written with. ALL_STAGES is
 # derived, so this is what stops the derivation reordering it.
-_STAGE_ORDER = ("transcribe", "summarize", "mindmap", "va", "segmentation", "report")
+_STAGE_ORDER = ("transcribe", "correct", "summarize", "mindmap", "va", "segmentation", "report")
 
 
 def test_stage_order_is_unchanged():

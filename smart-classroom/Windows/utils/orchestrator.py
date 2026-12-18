@@ -15,6 +15,7 @@ from utils.session_log import session_log_handler, bind_session
 from utils.stage_tracker import stage_tracker
 from utils.va_completion import save_va_outputs, va_pipeline_sources, wait_for_va_completion
 from components.va.va_pipeline_service import VideoAnalyticsPipelineService, PipelineOptions
+from components.asr_postprocess.session_correction import run_session_correction_isolated
 
 logger = logging.getLogger(__name__)
 
@@ -183,12 +184,15 @@ def _run_audio_chain(session_id: str, request: dict, stages: list,
 
     # Stage -> what to run, and whether writes must land before the next stage
     # reads them. `va` is absent: it runs on its own thread from _run_inner.
+    # Runners take the stage's StageHandle; only a stage that reports failure
+    # without raising uses it.
     runners = {
-        FEATURE_STAGE["asr"]: (_transcribe, True),
-        FEATURE_STAGE["summary"]: (lambda: _drain(pipeline.run_summarizer()), True),
-        FEATURE_STAGE["mindmap"]: (pipeline.run_mindmap, False),
-        FEATURE_STAGE["topic_segmentation"]: (pipeline.run_content_segmentation, False),
-        FEATURE_STAGE["report"]: (lambda: _drain(pipeline.run_report_generator()), False),
+        FEATURE_STAGE["asr"]: (lambda _: _transcribe(), True),
+        FEATURE_STAGE["asr_correction"]: (lambda stage: run_session_correction_isolated(session_id, stage), True),
+        FEATURE_STAGE["summary"]: (lambda _: _drain(pipeline.run_summarizer()), True),
+        FEATURE_STAGE["mindmap"]: (lambda _: pipeline.run_mindmap(), False),
+        FEATURE_STAGE["topic_segmentation"]: (lambda _: pipeline.run_content_segmentation(), False),
+        FEATURE_STAGE["report"]: (lambda _: _drain(pipeline.run_report_generator()), False),
     }
     va_stage = FEATURE_STAGE["video_analytics"]
 
@@ -200,8 +204,8 @@ def _run_audio_chain(session_id: str, request: dict, stages: list,
             _join_va(va_thread, va_error)
         _check_cancel(session_id)
         _touch_heartbeat(session_id)
-        with stage_tracker(session_id, stage):
-            run()
+        with stage_tracker(session_id, stage) as handle:
+            run(handle)
         if await_writes:
             _await_pending_writes()
 

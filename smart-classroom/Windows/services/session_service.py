@@ -46,6 +46,8 @@ class ArtifactNotFound(Exception):
 # Stage outputs, list in run order
 _STAGE_ARTIFACTS: dict[str, tuple[str, Callable[[str], Path]]] = {
     FEATURE_STAGE["asr"]: ("transcript", SessionPaths.transcript_path),
+    # What the correction changed; the transcript above already reads corrected.
+    FEATURE_STAGE["asr_correction"]: ("corrections", SessionPaths.asr_corrections_path),
     FEATURE_STAGE["summary"]: ("markdown", SessionPaths.summary_path),
     # The .mmd source, not the report's PNG: the source is what the stage itself
     # wrote, so it is there for every session that got this far, and the preview

@@ -2,6 +2,7 @@ import logging
 
 from utils.pipeline_catalog import FEATURE_IDS
 
+from .asr_correction_feature import AsrCorrectionFeature
 from .asr_feature import ASRFeature
 from .board_ocr_feature import BoardOCRFeature
 from .content_search_feature import ContentSearchFeature
@@ -20,6 +21,7 @@ logger = logging.getLogger(__name__)
 # catalog, so this is a lookup and not a second ordered list.
 _IMPLEMENTATIONS = {
     "asr": ASRFeature,
+    "asr_correction": AsrCorrectionFeature,
     "summary": SummaryFeature,
     "mindmap": MindmapFeature,
     "topic_segmentation": SegmentationFeature,

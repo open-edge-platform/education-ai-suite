@@ -77,7 +77,7 @@ class StageEventsResponse(BaseModel):
 
 class SessionArtifact(BaseModel):
     stage: str
-    kind: Literal["transcript", "markdown", "mindmap", "topics", "stats"]
+    kind: Literal["transcript", "corrections", "markdown", "mindmap", "topics", "stats"]
     filename: str
     size_bytes: int
 

@@ -379,6 +379,7 @@ def test_every_stage_that_produces_a_file_has_a_preview():
 
     expected = {
         "transcribe": ("transcript", SessionPaths.transcript_path, "教师: 好，\n"),
+        "correct": ("corrections", SessionPaths.asr_corrections_path, '{"applied": [], "rejected": []}'),
         "summarize": ("markdown", SessionPaths.summary_path, "## 教师总结\n"),
         "mindmap": ("mindmap", SessionPaths.mindmap_path, '{"format": "node_tree"}'),
         "va": ("stats", SessionPaths.class_statistics_path, '{"student_count": 10}'),

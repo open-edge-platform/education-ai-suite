@@ -8,6 +8,7 @@ logger = logging.getLogger(__name__)
 # Canonical feature ids recognized in the `features:` config block.
 KNOWN_FEATURE_IDS = frozenset({
     "asr",
+    "asr_correction",
     "summary",
     "mindmap",
     "topic_segmentation",

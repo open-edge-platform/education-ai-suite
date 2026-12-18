@@ -17,6 +17,7 @@ import type { AudioStatus, VideoStatus } from '../redux/slices/uiSlice';
 const AUDIO_BUSY_STATUSES: AudioStatus[] = [
   'processing',
   'transcribing',
+  'correcting',
   'summarizing',
   'mindmapping',
 ];

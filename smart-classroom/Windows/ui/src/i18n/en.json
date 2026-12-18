@@ -111,7 +111,7 @@
         "title": "Grading"
       },
       "recording": {
-        "detail": "Transcription, summary, mind map and topic segmentation of a lesson, and the class report.",
+        "detail": "Transcription, transcript correction, summary, mind map and topic segmentation of a lesson, and the class report.",
         "title": "Classroom recording"
       },
       "search": {
@@ -331,6 +331,7 @@
       "generatingMindmap": "Generating MindMap",
       "streamingSummary": "Streaming summary",
       "loadingTranscript": "Streaming transcript",
+      "correctingTranscript": "Correcting transcript",
       "analyzingAudio": "Analyzing audio",
       "summaryReady": "Summary ready",
       "mindmapReady": "MindMap Ready",
@@ -978,11 +979,37 @@
     "topic": "Topic",
     "stageName": {
       "transcribe": "Transcript",
+      "correct": "Transcript correction",
       "summarize": "Summary",
       "mindmap": "Mind map",
       "va": "Video analytics",
       "segmentation": "Topic segmentation",
       "report": "Report"
+    },
+    "corrections": {
+      "applied": "Applied",
+      "rejected": "Rejected",
+      "segments": "Segments",
+      "batches": "Batches",
+      "batchesFailed": "{{failed}} of {{total}} failed",
+      "appliedTitle": "Changes made to the transcript",
+      "noneApplied": "Nothing in the transcript was changed.",
+      "before": "Before",
+      "after": "After",
+      "rejectedTitle": "Proposed but not applied",
+      "wrong": "Text",
+      "right": "Proposed",
+      "reason": "Why not",
+      "reasons": {
+        "no-op": "No change",
+        "not-in-text": "Text not in the line",
+        "punctuation-only": "Punctuation only",
+        "too-large": "Change too large",
+        "deletion": "Removes words",
+        "insertion": "Adds words",
+        "malformed": "Unreadable proposal",
+        "out-of-batch": "Line outside the batch"
+      }
     },
     "delete": "Delete",
     "confirmDelete": "Delete this session and every file it produced? This cannot be undone.",

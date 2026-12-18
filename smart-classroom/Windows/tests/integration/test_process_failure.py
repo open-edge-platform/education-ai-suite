@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from tests.integration.conftest import wait_for_state
 
 
@@ -114,3 +116,18 @@ def _fake_audio():
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
         f.write(b"RIFF")
         return f.name
+
+# A failing transcript correction is recorded on its stage only; the summary
+# still runs on the transcript as ASR wrote it.
+def test_correction_failure_does_not_stop_the_chain(client, _mock_orchestrator):
+    audio = _fake_audio()
+    with patch("components.asr_postprocess.session_correction.run_session_correction",
+               side_effect=RuntimeError("CL_OUT_OF_RESOURCES")):
+        resp = _post(client, {"stages": ["transcribe", "correct", "summarize"], "audio_path": audio})
+        sid = resp.json()["session_id"]
+        state = _await(client, sid)
+    status = client.get(f"/api/v1/sessions/{sid}/status").json()
+    assert status["stages"]["correct"] == "failed"
+    assert status["stages"]["summarize"] == "done"
+    assert _mock_orchestrator["pipeline"].run_summarizer.called
+    assert state == "completed"

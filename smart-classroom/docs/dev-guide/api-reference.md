@@ -473,6 +473,7 @@ run, read from `<session>/logs/stage_events.jsonl`.
 | `stage` | `kind` | File |
 |---|---|---|
 | `transcribe` | `transcript` | `raw/transcription.txt` |
+| `correct` | `corrections` | `raw/asr_corrections.json` |
 | `summarize` | `markdown` | `result/summary.md` |
 | `mindmap` | `mindmap` | `result/mindmap.mmd` (Mermaid) |
 | `va` | `stats` | `raw/va/class_statistics.json` |
