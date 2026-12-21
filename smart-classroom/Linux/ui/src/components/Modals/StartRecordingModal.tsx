@@ -214,13 +214,15 @@ const StartRecordingModal: React.FC<StartRecordingModalProps> = ({
         <h2>{t('startRecording.title', 'Start Recording')}</h2>
         <hr className="modal-title-line" />
         <div className="modal-body">
-          <SessionMetaFields
-            name={sessionName}
-            tags={sessionTags}
-            onNameChange={setSessionName}
-            onTagsChange={setSessionTags}
-            disabled={starting}
-          />
+          {featureGuard.isSessionIngestEnabled() && (
+            <SessionMetaFields
+              name={sessionName}
+              tags={sessionTags}
+              onNameChange={setSessionName}
+              onTagsChange={setSessionTags}
+              disabled={starting}
+            />
+          )}
 
           {hasAudioFeatures ? (
             <div className="modal-input-group">

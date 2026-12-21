@@ -478,13 +478,15 @@ const UploadFilesModal: React.FC<UploadFilesModalProps> = ({ isOpen, onClose, fe
         <hr className="modal-title-line" />
         <div className="modal-body">
 
-          <SessionMetaFields
-            name={sessionName}
-            tags={sessionTags}
-            onNameChange={setSessionName}
-            onTagsChange={setSessionTags}
-            disabled={loading}
-          />
+          {featureGuard.isSessionIngestEnabled() && (
+            <SessionMetaFields
+              name={sessionName}
+              tags={sessionTags}
+              onNameChange={setSessionName}
+              onTagsChange={setSessionTags}
+              disabled={loading}
+            />
+          )}
 
           {/* Audio upload section - only show if audio features are enabled */}
           {hasAudioFeatures ? (

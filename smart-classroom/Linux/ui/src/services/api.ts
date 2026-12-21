@@ -79,6 +79,7 @@ export interface FeatureDescriptor {
   endpoints?: Record<string, string>;
   mode?: string;
   chunking?: boolean;
+  session_ingest?: boolean;
 }
 
 /**
