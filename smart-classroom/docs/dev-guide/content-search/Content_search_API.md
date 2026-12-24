@@ -805,7 +805,7 @@ Response:
 ```
 
 #### Delete by metadata
-Linux only for now. Removes everything an app ingested or uploaded with matching metadata: the indexed vectors, the stored files, the file records and the task records. For an app that tags what it ingests with its own `app` value (for example one `ingest-text` call per text chunk, all with `"app": "my-app", "doc_id": "42"`), one call replaces a `cleanup-task` call per task, and the vectors are removed in one delete.
+Removes everything an app ingested or uploaded with matching metadata: the indexed vectors, the stored files, the file records and the task records. For an app that tags what it ingests with its own `app` value (for example one `ingest-text` call per text chunk, all with `"app": "my-app", "doc_id": "42"`), one call replaces a `cleanup-task` call per task, and the vectors are removed in one delete.
 
 * URL: /api/v1/object/delete-by-meta
 
