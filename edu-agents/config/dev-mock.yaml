@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+# Try edu-agents without Smart Classroom: a stand-in model with fixed answers and the synthetic sample
+# sessions in tests/fixtures. Relative paths start at the edu-agents folder.
+#   .venv/Scripts/python -m edu_agents --config config/dev-mock.yaml
+data_root: .dev-data/mock
+llm:
+  profiles:
+    default: {provider: mock}
+session_sources:
+  - {kind: sc_local_dir, root: tests/fixtures/sc_sessions}
+host: 127.0.0.1
+port: 8100
