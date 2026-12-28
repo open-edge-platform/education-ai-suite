@@ -48,7 +48,7 @@ speechbrain>=1.0.4
 pyannote.audio==4.0.4
 
 # Vector search
-chromadb==1.5.5
+lancedb==0.42.1
 
 # Content search: RAG / multimodal embedding
 llama-index==0.14.23
@@ -97,6 +97,7 @@ beautifulsoup4==4.14.3
 fire==0.7.1
 rapidfuzz==3.14.3
 python-docx==1.2.0
+python-pptx>=1.0.2
 docx2txt==0.9
 python-magic==0.4.27
 unstructured[all-docs]==0.24.1

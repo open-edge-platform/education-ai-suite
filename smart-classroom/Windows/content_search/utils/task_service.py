@@ -4,6 +4,7 @@
 #
 
 import os
+import threading
 import traceback
 import asyncio
 from pathlib import Path
@@ -24,10 +25,22 @@ OCR_ENABLED = os.getenv("OCR_ENABLED", "false").lower() in ("true", "1", "yes")
 
 VIDEO_SUMMARIZATION_ENABLED = os.getenv("VIDEO_SUMMARIZATION_ENABLED", "true").lower() in ("true", "1", "yes")
 
+SESSION_ARTIFACT_TASK = "session_artifact_ingest"
+
+
+def _session_ingest_max_inflight() -> int:
+    try:
+        return max(1, int(os.getenv("SESSION_INGEST_MAX_INFLIGHT", "1")))
+    except ValueError:
+        return 1
+
+
+_session_ingest_slots = threading.BoundedSemaphore(_session_ingest_max_inflight())
+
 class TaskService:
     @staticmethod
     def _cleanup_failed_upload(db: Session, task: AITask):
-        """Cleanup FileAsset, physical file, and ChromaDB entries when task fails"""
+        """Cleanup FileAsset, physical file, and vector DB entries when task fails"""
         try:
             file_hash = task.payload.get("file_hash")
             file_key = task.payload.get("file_key")
@@ -44,14 +57,14 @@ class TaskService:
                 storage_service.delete_file(file_key, missing_ok=True)
                 print(f"[CLEANUP] Deleted physical file: {file_key}", flush=True)
 
-            # Also cleanup ChromaDB entries if any were created
+            # Also cleanup vector DB entries if any were created
             if file_key and bucket_name:
                 try:
                     # delete_file_index will construct the URI internally, just pass the file_key
                     asyncio.run(search_service.delete_file_index(file_key, bucket_name))
-                    print(f"[CLEANUP] Deleted ChromaDB entries for: {file_key}", flush=True)
-                except Exception as chroma_error:
-                    print(f"[WARN] Failed to cleanup ChromaDB: {chroma_error}", flush=True)
+                    print(f"[CLEANUP] Deleted vector DB entries for: {file_key}", flush=True)
+                except Exception as index_error:
+                    print(f"[WARN] Failed to cleanup vector DB: {index_error}", flush=True)
 
         except Exception as cleanup_error:
             print(f"[WARN] Cleanup failed for task {task.id}: {cleanup_error}", flush=True)
@@ -175,6 +188,19 @@ class TaskService:
 
     @staticmethod
     def execute_worker_logic(task_id: str):
+        with SessionLocal() as db:
+            task = db.query(AITask).filter(AITask.id == task_id).first()
+            task_type = task.task_type if task else None
+        if task_type != SESSION_ARTIFACT_TASK:
+            TaskService._run_task(task_id)
+            return
+        with _session_ingest_slots:
+            with SessionLocal() as db:
+                task_crud.update_task_status(db, task_id, TaskStatus.PROCESSING)
+            TaskService._run_task(task_id)
+
+    @staticmethod
+    def _run_task(task_id: str):
         print(f"[BACKGROUND] Starting Ingest for Task {task_id}", flush=True)
         with SessionLocal() as db:
             task = db.query(AITask).filter(AITask.id == task_id).first()

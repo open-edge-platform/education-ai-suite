@@ -9,7 +9,7 @@ import sys
 from moviepy import VideoFileClip
 from PIL import Image
 
-from providers.chromadb_wrapper.chroma_client import ChromaClientWrapper
+from providers.lancedb_wrapper.lance_client import LanceClientWrapper
 from providers.file_ingest_and_retrieve.document_parser import DocumentParser
 from providers.file_ingest_and_retrieve.detector import Detector
 from providers.file_ingest_and_retrieve.utils import generate_unique_id, encode_image_to_base64, file_key_to_path, extract_bucket_name
@@ -20,12 +20,12 @@ from providers.file_ingest_and_retrieve.models import (
 
 logger = logging.getLogger(__name__)
 
-def create_chroma_data(embedding, meta=None):
+def create_node_data(embedding, meta=None):
     return {"id": generate_unique_id(), "meta": meta, "vector": embedding}
 
 class Indexer:
     def __init__(self, collection_name="content-search", visual_embedding_model=None, document_embedding_model=None, video_summary_id_map=None, do_detect_and_crop=False):
-        self.client = ChromaClientWrapper()
+        self.client = LanceClientWrapper()
         run_device = os.getenv("INGEST_DEVICE", "CPU")
         self.visual_collection_name = collection_name
 
@@ -199,11 +199,62 @@ class Indexer:
             return None, []
         return res, all_ids
 
+    def delete_by_meta(self, filters: dict) -> list:
+        """Delete every entry whose metadata matches `filters` (search filter syntax), in both collections."""
+        removed = []
+        targets = (
+            (self.visual_db_inited, self.visual_collection_name, self.visual_id_map),
+            (self.document_db_inited, self.document_collection_name, self.document_id_map),
+        )
+        for inited, collection_name, id_map in targets:
+            if not inited:
+                continue
+            ids = self.client.get_ids(collection_name=collection_name, filters=filters)
+            if not ids:
+                continue
+            self.client.delete(collection_name=collection_name, ids=ids)
+            self._forget_ids(id_map, ids)
+            removed.extend(ids)
+        if removed:
+            self._forget_ids(self.video_summary_id_map, removed)
+        return removed
+
+    def update_meta(self, file_path, changes: dict, remove=(), new_file_path=None) -> int:
+        """Change the metadata of every entry of `file_path`, keeping its vectors.
+
+        With `new_file_path` the entries move there, as if that file had been indexed.
+        Returns the number of entries updated.
+        """
+        if new_file_path:
+            changes = {**changes, "file_path": new_file_path}
+        updated = 0
+        for collection_name, id_map in (
+            (self.visual_collection_name, self.visual_id_map),
+            (self.document_collection_name, self.document_id_map),
+        ):
+            ids = id_map.get(file_path)
+            if not ids:
+                continue
+            updated += self.client.update_meta(ids, collection_name, changes, remove)
+            if new_file_path:
+                id_map.setdefault(new_file_path, []).extend(id_map.pop(file_path))
+        return updated
+
+    @staticmethod
+    def _forget_ids(id_map, ids):
+        gone = {str(i) for i in ids}
+        for file_path, file_ids in list(id_map.items()):
+            remaining = [i for i in file_ids if str(i) not in gone]
+            if remaining:
+                id_map[file_path] = remaining
+            else:
+                del id_map[file_path]
+
     def delete_by_ids(self, ids):
         """Delete specific entries by their IDs and update id_maps accordingly.
 
         Args:
-            ids: List of IDs (as strings, matching ChromaDB internal format)
+            ids: List of IDs (as strings, as stored in the vector DB)
         """
         visual_ids = []
         document_ids = []
@@ -315,13 +366,13 @@ class Indexer:
                             embedding = self.get_image_embedding(crop)
                             if not self.visual_db_inited:
                                 self.init_visual_db_client(len(embedding))
-                            node = create_chroma_data(embedding, meta_data)
+                            node = create_node_data(embedding, meta_data)
                             entities.append(node)
                             self._update_id_map(self.visual_id_map, meta_data["file_path"], node["id"])
                     embedding = self.get_image_embedding(image)
                     if not self.visual_db_inited:
                         self.init_visual_db_client(len(embedding))
-                    node = create_chroma_data(embedding, meta_data)
+                    node = create_node_data(embedding, meta_data)
                     entities.append(node)
                     self._update_id_map(self.visual_id_map, meta_data["file_path"], node["id"])
                 frame_counter += 1
@@ -339,13 +390,13 @@ class Indexer:
                 embedding = self.get_image_embedding(crop)
                 if not self.visual_db_inited:
                     self.init_visual_db_client(len(embedding))
-                node = create_chroma_data(embedding, meta_data)
+                node = create_node_data(embedding, meta_data)
                 entities.append(node)
                 self._update_id_map(self.visual_id_map, meta_data["file_path"], node["id"])
         embedding = self.get_image_embedding(image)
         if not self.visual_db_inited:
             self.init_visual_db_client(len(embedding))
-        node = create_chroma_data(embedding, meta_data)
+        node = create_node_data(embedding, meta_data)
         entities.append(node)
         self._update_id_map(self.visual_id_map, meta_data["file_path"], node["id"])
         logger.info(f"Processed image {image_path}: {len(entities)} embeddings")
@@ -383,7 +434,7 @@ class Indexer:
                 if not self.document_db_inited:
                     self.init_document_db_client(len(embedding))
                 
-                node_data = create_chroma_data(embedding, meta_data)
+                node_data = create_node_data(embedding, meta_data)
                 entities.append(node_data)
                 self._update_id_map(self.document_id_map, meta_data["file_path"], node_data["id"])
             
@@ -406,7 +457,7 @@ class Indexer:
         if not self.document_db_inited:
             self.init_document_db_client(len(embedding))
 
-        node = create_chroma_data(embedding, meta_data)
+        node = create_node_data(embedding, meta_data)
         file_path = meta_data.get("file_path", "__independent_text__")
         self._update_id_map(self.document_id_map, file_path, node["id"])
 
@@ -417,6 +468,33 @@ class Indexer:
                 self._update_id_map(self.video_summary_id_map, video_fp, node["id"])
 
         return [node]
+
+    def restore_documents(self, items) -> dict:
+        """Re-embed document-collection rows whose id and metadata are known.
+
+        Used to import a legacy (ChromaDB) index: each item is (id, meta) and
+        meta["chunk_text"] is the text that was embedded originally.
+        """
+        entities = []
+        texts = [meta["chunk_text"] for _, meta in items]
+        model = self.document_embedding_model
+        if hasattr(model, "get_text_embedding_batch"):
+            embeddings = model.get_text_embedding_batch(texts)
+        else:
+            embeddings = [self.get_document_embedding(t) for t in texts]
+        for (node_id, meta), embedding in zip(items, embeddings):
+            node_id = int(node_id) if str(node_id).isdigit() else node_id
+            entities.append({"id": node_id, "meta": meta, "vector": embedding})
+            self._update_id_map(self.document_id_map, meta.get("file_path", "__independent_text__"), node_id)
+            if "summary_key" in meta and "file_key" in meta and "file_path" in meta:
+                bucket = extract_bucket_name(meta["file_path"])
+                if bucket:
+                    self._update_id_map(self.video_summary_id_map, file_key_to_path(meta["file_key"], bucket), node_id)
+        if not entities:
+            return {"insert_count": 0}
+        if not self.document_db_inited:
+            self.init_document_db_client(len(entities[0]["vector"]))
+        return self.client.insert(collection_name=self.document_collection_name, data=entities)
 
     def ingest_text(self, text: str, meta: dict) -> dict:
         """Ingest a single text string into the document collection without chunking."""

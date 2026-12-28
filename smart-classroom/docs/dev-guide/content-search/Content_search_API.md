@@ -497,10 +497,10 @@ Executes a similarity search across vector collections using either natural lang
 
   Different filter keys are always combined with `AND`. When a filter value is a `list`, the matching logic depends on the field type:
 
-  | Field type | Example fields | List behavior | Operator used |
-  | ---------- | -------------- | ------------- | ------------- |
-  | `Array metadata` | `tags` | Matches if the stored array contains **at least one** of the filter values | `$contains` |
-  | `Scalar metadata` | `type`, `course`, `semester` | Matches if the stored value **equals any** of the filter values | `$eq` (OR) |
+  | Field type | Example fields | List behavior |
+  | ---------- | -------------- | ------------- |
+  | `Array metadata` | `tags` | Matches if the stored array contains **at least one** of the filter values |
+  | `Scalar metadata` | `type`, `course`, `semester` | Matches if the stored value **equals any** of the filter values |
 
   > [!NOTE]
   > Video-type results may appear even when "video" is not explicitly selected in the type filter, because relevant document summaries can be   converted into video results during post-processing. These constructed results have "original_type": "constructed_from_summary" in their metadata to   distinguish them from native video frame results.
@@ -618,7 +618,7 @@ Answers natural language questions over uploaded educational materials using Ret
 | `filter` | `object` | No | Metadata filters to narrow the retrieval scope (same syntax as `/search`). Example: `{"type": ["document"], "tags": ["lecture"]}`. |
 
 **How it works:**
-1. The question is used to retrieve the top `max_context` (default: 5) ranked chunks from ChromaDB.
+1. The question is used to retrieve the top `max_context` (default: 5) ranked chunks from the vector database.
 2. Chunks are included in the VLM context greedily (best-score-first) until the token budget (`context_window`, default: 16384) is exhausted.
 3. The conversation history and the context-enriched question are sent to the VLM, which generates a grounded answer.
 4. If no relevant content is found, the VLM is instructed to inform the user and suggest uploading relevant files.
@@ -627,7 +627,7 @@ Answers natural language questions over uploaded educational materials using Ret
 
 | Parameter | Default | Description |
 | :--- | :--- | :--- |
-| `max_context` | `5` | Number of top chunks retrieved from ChromaDB as RAG context. |
+| `max_context` | `5` | Number of top chunks retrieved from the vector database as RAG context. |
 | `max_tokens` | `1024` | Maximum tokens the VLM can generate for an answer. |
 | `max_history_turns` | `3` | Number of prior conversation turns (user+assistant pairs) sent to the VLM. |
 | `context_window` | `16384` | Token budget for dynamic context selection. |
@@ -758,7 +758,7 @@ curl --location 'http://127.0.0.1:9011/api/v1/object/download?file_key=runs%2Fc9
 - Use `inline=false` (or omit) when you need to trigger a download prompt in the browser.
 
 #### Cleanup file storage and record
-Removes all physical and logical footprints associated with a specific task, including local storage files, indexed vectors in ChromaDB, and metadata records in the database.
+Removes all physical and logical footprints associated with a specific task, including local storage files, indexed vectors in the vector database, and metadata records in the database.
 
 * URL: /api/v1/object/cleanup-task/{task_id}
 
@@ -804,8 +804,53 @@ Response:
 }
 ```
 
+#### Delete by metadata
+Removes everything an app ingested or uploaded with matching metadata: the indexed vectors, the stored files, the file records and the task records. For an app that tags what it ingests with its own `app` value (for example one `ingest-text` call per text chunk, all with `"app": "my-app", "doc_id": "42"`), one call replaces a `cleanup-task` call per task, and the vectors are removed in one delete.
+
+* URL: /api/v1/object/delete-by-meta
+
+* Method: POST
+
+* Pattern: SYNC
+
+* Parameters:
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `filter` | `object` | Yes | The `filter` of the search endpoint, equality only: different keys must all match, a list value matches any of its values, a list field (such as `tags`) matches if it contains the value. It must include `app`; class-session content indexed by Smart Classroom has no `app` and is removed with its session instead. `timestamp_start` / `timestamp_end` and empty lists are not accepted. |
+
+Items whose ingestion is still queued or running are left alone and counted in `pending`; call again after they finish.
+
+Request:
+```powershell
+curl --location 'http://127.0.0.1:9011/api/v1/object/delete-by-meta' \
+--header 'Content-Type: application/json' \
+--data '{"filter": {"app": "my-app", "doc_id": "42"}}'
+```
+Response:
+```json
+// example 1: 200 OK - Success
+{
+    "code": 20000,
+    "data": {
+        "deleted_entries": 12,
+        "deleted_tasks": 12,
+        "pending": 0
+    },
+    "message": "Deleted",
+    "timestamp": 1775723734
+}
+// example 2: 200 OK - Filter without the app
+{
+    "code": 40000,
+    "data": {},
+    "message": "'filter' must include 'app', the key an app tags its content with",
+    "timestamp": 1775723800
+}
+```
+
 #### List All Indexed Files
-Returns a comprehensive inventory of all files stored in the system, including their metadata, storage status, and indexing information. This endpoint aggregates data from SQLite (file metadata), LocalStorage (physical file existence), and ChromaDB (vector indices).
+Returns a comprehensive inventory of all files stored in the system, including their metadata, storage status, and indexing information. This endpoint aggregates data from SQLite (file metadata), LocalStorage (physical file existence), and the vector database (vector indices).
 
 * URL: /api/v1/object/files/list
 * Method: GET
@@ -931,9 +976,9 @@ Response (200 OK):
 | `meta` | `object` | Custom metadata (tags, course info, etc.) |
 | `created_at` | `string` | ISO 8601 timestamp of file creation |
 | `storage.exists` | `boolean` | Whether the physical file exists in LocalStorage |
-| `index.indexed` | `boolean` | Whether the file has been indexed in ChromaDB |
+| `index.indexed` | `boolean` | Whether the file has been indexed in the vector database |
 | `index.vector_count` | `integer` | Total number of vector embeddings for this file |
-| `index.collections` | `array` | List of ChromaDB collections containing this file's vectors |
+| `index.collections` | `array` | List of vector database collections containing this file's vectors |
 | `index.has_summary` | `boolean` | Whether the video has AI-generated text summaries |
 | `status` | `string` | Overall status: `synced`, `not_indexed`, `missing_file`, or `inconsistent` |
 
@@ -997,7 +1042,7 @@ Response (200 OK):
 **Deletion Process (4 Phases):**
 
 1. **Phase 1: LocalStorage** - Deletes the physical file from disk
-2. **Phase 2: ChromaDB** - Removes all vector indices for this file
+2. **Phase 2: Vector database** - Removes all vector indices for this file
 3. **Phase 3: SQLite file_assets** - Deletes metadata record
 4. **Phase 4: SQLite edu_ai_tasks** - Removes associated task records
 
@@ -1006,7 +1051,7 @@ Response (200 OK):
 | Field | Type | Description |
 | :---- | :--- | :---------- |
 | `storage_deleted` | `boolean` | Whether the physical file was deleted from LocalStorage |
-| `index_deleted` | `boolean` | Whether vector indices were deleted from ChromaDB |
+| `index_deleted` | `boolean` | Whether vector indices were deleted from the vector database |
 | `metadata_deleted` | `boolean` | Whether the file_assets record was deleted |
 | `tasks_deleted` | `integer` | Number of associated tasks deleted |
 | `errors` | `array` | List of errors encountered (empty if all successful) |
@@ -1099,7 +1144,7 @@ Response (200 OK):
     "visual_embedding_model": "CLIP/clip-vit-b-16",
     "doc_embedding_model": "BAAI/bge-small-en-v1.5",
     "reranker_model": "BAAI/bge-reranker-large",
-    "vector_db": "ChromaDB (127.0.0.1:9090)",
+    "vector_db": "LanceDB (embedded in file ingest)",
     "video_summarization_enabled": true
 }
 ```
@@ -1110,11 +1155,11 @@ Response (200 OK):
 | `visual_embedding_model` | `string` | Model used for image/video frame embedding. |
 | `doc_embedding_model` | `string` | Model used for document text embedding. |
 | `reranker_model` | `string` | Model used for search result reranking. |
-| `vector_db` | `string` | Vector database connection info. |
+| `vector_db` | `string` | Vector database in use. |
 | `video_summarization_enabled` | `boolean` | Whether the video summarization feature is enabled. When `false`, the UI should hide summarization-related controls. |
 
 #### Reconcile Storage Consistency
-Performs bidirectional consistency checks across SQLite, LocalStorage, and ChromaDB. Detects and optionally cleans up orphaned records, missing files, and inconsistent data.
+Performs bidirectional consistency checks across SQLite, LocalStorage, and the vector database. Detects and optionally cleans up orphaned records, missing files, and inconsistent data.
 
 * URL: /api/v1/system/reconcile
 * Method: POST
@@ -1126,7 +1171,7 @@ Performs bidirectional consistency checks across SQLite, LocalStorage, and Chrom
 | `dry_run` | `boolean` | No | `true` | If `true`, only checks without deleting. Set to `false` to execute cleanup. |
 | `cleanup_sqlite_orphans` | `boolean` | No | `true` | Clean SQLite records when both storage and index are missing. |
 | `cleanup_storage_orphans` | `boolean` | No | `true` | Delete LocalStorage files without SQLite records. |
-| `cleanup_index_orphans` | `boolean` | No | `true` | Delete ChromaDB indices without SQLite records. |
+| `cleanup_index_orphans` | `boolean` | No | `true` | Delete vector database indices without SQLite records. |
 | `auto_reindex` | `boolean` | No | `false` | Automatically trigger reindexing for files without indices (experimental). |
 | `report_detail` | `string` | No | `"summary"` | Report level: `"summary"` or `"detailed"` (includes file lists). |
 
@@ -1170,7 +1215,7 @@ Response (200 OK):
     "recommendations": [
         "Found 3 SQLite orphan(s). Run with dry_run=false and cleanup_sqlite_orphans=true to clean them.",
         "Found 5 orphaned file(s) in LocalStorage. Run with dry_run=false and cleanup_storage_orphans=true to delete them.",
-        "Found 2 orphaned index/indices in ChromaDB. Run with dry_run=false and cleanup_index_orphans=true to delete them.",
+        "Found 2 orphaned entries in the vector index. Run with dry_run=false and cleanup_index_orphans=true to delete them.",
         "Found 4 file(s) without indices. Consider running with auto_reindex=true to reindex them."
     ]
 }
@@ -1180,11 +1225,11 @@ Response (200 OK):
 
 1. **Phase 1: SQLite → Storage/Index** - Checks each database record against physical storage
 2. **Phase 2: LocalStorage → SQLite** - Finds orphaned files without database records
-3. **Phase 3: ChromaDB → SQLite** - Finds orphaned indices without database records
+3. **Phase 3: Vector database → SQLite** - Finds orphaned indices without database records
 
 **Inconsistency States:**
 
-| SQLite | LocalStorage | ChromaDB | Status | Action |
+| SQLite | LocalStorage | Vector DB | Status | Action |
 |--------|--------------|----------|--------|--------|
 | √ | √ | √ | Synced | None (healthy) |
 | √ | √ | × | Missing Index | Reindex (if enabled) |

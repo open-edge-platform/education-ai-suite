@@ -123,6 +123,16 @@ CATALOG: Tuple[FeatureSpec, ...] = (
         input="audio",
         screen="main",
     ),
+    FeatureSpec(
+        id="content_gen",
+        label="Content generation engine",
+    ),
+    FeatureSpec(
+        id="course_prep",
+        label="Course preparation",
+        depends_on=("content_gen",),
+        screen="course_prep",
+    ),
 )
 
 

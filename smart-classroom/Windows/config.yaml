@@ -15,6 +15,8 @@ features:
   qa:                 { enabled: true }
   grading:            { enabled: false }
   report:             { enabled: true }
+  content_gen:        { enabled: true }
+  course_prep:        { enabled: true }
 
 monitoring:
   logs_dir: ./monitoring/logs
@@ -177,16 +179,28 @@ report:
   pacing_slow_max: 260
   pacing_fast_min: 520
 
+# Before-class content generation (features.content_gen / features.course_prep).
+# Generation runs on models.text_gen; nothing here loads another model.
+course_prep:
+  data_dir: ./storage/course_prep
+  limits:
+    max_files: 10          # files per course
+    max_file_mb: 25        # per file
+    max_total_mb: 250       # all files of one course
+    max_pages: 300         # PDF pages + slides + docx pages per course
+    max_chars: 400000      # extracted characters per course
+  defaults:
+    lesson_duration_min: 45
+  ocr_enabled: true        # course_prep requests the ocr capability (loads the OCR model at startup) to read scanned or handwritten pages; false = never OCR
+
 content_search:
   host_addr: "127.0.0.1"
   port: 9011
   video_summarization_enabled: true
   ocr_enabled: true # extract text from images inside uploaded documents
 
-  chromadb:
-    host: "127.0.0.1"
-    port: 9090
-    data_dir: './data/chroma_data'
+  vector_db:   # embedded LanceDB, opened by the file-ingest service (no port)
+    data_dir: './data/lance_data'
 
   storage:
     data_dir: './data/local_storage'
@@ -211,6 +225,7 @@ content_search:
   file_ingest:
     host_addr: "127.0.0.1"
     port: 9990
+    cpu_threads: 4                  # caps ingest-server CPU threads; 0 = no cap
     collection_name: "content-search"
     doc_embedding_device: "CPU"
     visual_embedding_model: "CLIP/clip-xlm-roberta-base-vit-b-32"
@@ -232,11 +247,20 @@ content_search:
       overfetch_multiplier: 3    # retrieve top_k * N candidates from DB before post-processing
 
   qa:
-    max_context: 5          # number of top chunks retrieved from ChromaDB to use as RAG context
+    max_context: 5          # number of top chunks retrieved from the vector DB to use as RAG context
     max_tokens: 1024        # maximum tokens the VLM can generate for an answer (prevents mid-sentence cutoff)
     max_history_turns: 3    # number of prior conversation turns (user+assistant pairs) sent to the VLM
     context_window: 16384   # token budget for dynamic context selection;
     retrieval_score_threshold: 60  # minimum relevance score (0-100) a chunk must have to be used as context
+
+  session_ingest:                   # index each class session's transcript/summary into Content Search
+    enabled: true
+    transcript: true
+    summary: true
+    max_inflight: 1                 # concurrent ingest jobs
+    retries: 3                      # retries after a failed attempt, with exponential backoff
+    defer_while_text_gen_busy: false  # hold new ingest jobs while summary/mindmap generation runs
+    defer_while_asr_busy: true      # Windows: ASR runs in-process on CPU
 
 # ── Telegram integration (OpenClaw bridge) ────────────────────────────────────
 # Set enabled: true and fill in bot_token + chat_id to activate.

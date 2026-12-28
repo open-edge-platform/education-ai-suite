@@ -16,6 +16,7 @@ from utils.stage_tracker import stage_tracker
 from utils.va_completion import save_va_outputs, va_pipeline_sources, wait_for_va_completion
 from components.va.va_pipeline_service import VideoAnalyticsPipelineService, PipelineOptions
 from components.asr_postprocess.session_correction import run_session_correction_isolated
+from services import session_ingest_service
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,7 @@ def _run_inner(session_id: str, request: dict, stages: list) -> None:
         _run_audio_chain(session_id, request, stages, va_thread, va_error)
         _join_va(va_thread, va_error)
         session_store.SessionStore.mark_completed(session_id)
+        session_ingest_service.enqueue_missing(session_id)
     except _Cancelled:
         session_store.SessionStore.mark_cancelled(session_id)
     except _OrchestrationError as e:

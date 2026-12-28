@@ -33,7 +33,7 @@ from fastapi.responses import JSONResponse
 import os
 
 from pydantic import BaseModel, field_validator
-from typing import Optional, Dict, Union
+from typing import Any, Optional, Dict, List, Union
 
 import asyncio
 import tempfile
@@ -41,8 +41,9 @@ import threading
 
 from providers.local_storage.store import LocalStore
 from providers.file_ingest_and_retrieve.indexer import Indexer
-from providers.file_ingest_and_retrieve.retriever import ChromaRetriever
-from providers.chromadb_wrapper.chroma_client import ChromaClientWrapper
+from providers.file_ingest_and_retrieve.retriever import Retriever
+from providers.file_ingest_and_retrieve.chroma_import import ChromaImport
+from providers.lancedb_wrapper.lance_client import LanceClientWrapper
 from providers.file_ingest_and_retrieve.utils import file_key_to_path, extract_bucket_name
 from providers.file_ingest_and_retrieve.models import (
     get_visual_embedding_model,
@@ -86,9 +87,20 @@ class IngestTextRequest(_IngestRequestBase):
     text: str
     meta: dict = {}
 
+_MetaValue = Union[str, int, float, bool]
+
+class DeleteByMetaRequest(BaseModel):
+    filter: Dict[str, Union[_MetaValue, List[_MetaValue]]]
+
+class UpdateMetaRequest(BaseModel):
+    file_path: str
+    meta: Dict[str, Any] = {}
+    remove: List[str] = []
+    new_file_path: Optional[str] = None
+
 app = FastAPI()
 
-_collection_name = os.getenv("CHROMA_COLLECTION_NAME", "content-search")
+_collection_name = os.getenv("VECTOR_COLLECTION_NAME", "content-search")
 
 _visual_model = None
 _document_model = None
@@ -143,7 +155,7 @@ video_summary_id_map = {}
 def _recover_video_summary_id_map():
     """Rebuild video_summary_id_map from the document collection."""
     video_summary_id_map.clear()
-    _client = ChromaClientWrapper()
+    _client = LanceClientWrapper()
     _doc_collection = f"{_collection_name}_documents"
     _client.load_collection(_doc_collection)
     res = _client.query_all(_doc_collection, output_fields=["id", "meta"])
@@ -169,19 +181,47 @@ _frame_extract_interval_sparse = int(os.getenv("FRAME_EXTRACT_INTERVAL_SPARSE", 
 _do_detect_and_crop = os.getenv("DO_DETECT_AND_CROP", "false").lower() == "true"
 
 indexer = Indexer(collection_name=_collection_name, visual_embedding_model=_visual_model, document_embedding_model=_document_model, video_summary_id_map=video_summary_id_map, do_detect_and_crop=_do_detect_and_crop)
-retriever = ChromaRetriever(collection_name=_collection_name, visual_embedding_model=_visual_model, document_embedding_model=_document_model, video_summary_id_map=video_summary_id_map)
+retriever = Retriever(collection_name=_collection_name, visual_embedding_model=_visual_model, document_embedding_model=_document_model, video_summary_id_map=video_summary_id_map)
 
 local_store = LocalStore.from_config()
 logger.info(f"Video ingest config: frame_extract_interval={_frame_extract_interval}, frame_extract_interval_sparse={_frame_extract_interval_sparse}, do_detect_and_crop={_do_detect_and_crop}")
 
+
+def _ingest_stored_file(bucket_name: str, file_path: str, meta: dict):
+    """Embed one file from storage into the vector DB (blocking)."""
+    store = LocalStore(local_store._data_dir, bucket_name)
+    with tempfile.TemporaryDirectory() as temp_dir:
+        local_file_path = os.path.join(temp_dir, os.path.basename(file_path))
+        store.get_file(file_path, local_file_path)
+        logger.info(f"Successfully loaded file from storage: {local_file_path}")
+        meta["file_path"] = f"local://{bucket_name}/{file_path}"
+        meta["file_name"] = os.path.basename(file_path)
+        return indexer.add_embedding([local_file_path], [meta], frame_extract_interval=_frame_extract_interval, frame_extract_interval_sparse=_frame_extract_interval_sparse, do_detect_and_crop=_do_detect_and_crop)
+
+
+def _stored_file_exists(bucket_name: str, file_path: str) -> bool:
+    return local_store.bucket_exists(bucket_name) and LocalStore(local_store._data_dir, bucket_name).object_exists(file_path)
+
+
+# Installs upgraded from a release that used ChromaDB: re-embed its index into
+# LanceDB in the background (once; see chroma_import.py).
+chroma_import = ChromaImport(
+    indexer,
+    legacy_dir=os.getenv("LEGACY_CHROMA_DATA_DIR"),
+    marker_dir=indexer.client.data_dir,
+    ingest_file=_ingest_stored_file,
+    file_exists=_stored_file_exists,
+)
+chroma_import.start()
+
 @app.get("/v1/dataprep/health")
 def health():
-    """Readiness of this service: embedding models, local storage and ChromaDB."""
+    """Readiness of this service: embedding models, local storage and the vector DB."""
     checks = {
         "visual_embedding_model": "healthy" if _visual_model is not None else "not_loaded",
         "document_embedding_model": "healthy" if _document_model is not None else "not_loaded",
         "storage": "healthy" if local_store is not None else "unavailable",
-        "chromadb": "healthy" if indexer.client.ping() else "unavailable",
+        "vector_db": "healthy" if indexer.client.ping() else "unavailable",
     }
     ready = all(v == "healthy" for v in checks.values())
 
@@ -196,6 +236,9 @@ def health():
                 "visual_db_inited": indexer.visual_db_inited,
                 "document_db_inited": indexer.document_db_inited,
             },
+            # Import of a ChromaDB index from an earlier release; search
+            # works on what is imported so far while it runs.
+            "legacy_import": chroma_import.status.get("state"),
         },
         status_code=200 if ready else 503,
     )
@@ -214,6 +257,7 @@ def info():
             "visual_db_inited": indexer.visual_db_inited,
             "document_db_inited": indexer.document_db_inited,
             "storage_available": local_store is not None,
+            "legacy_import": chroma_import.status,
         }
         return JSONResponse(content=status_info, status_code=200)
     except Exception as e:
@@ -305,18 +349,7 @@ async def ingest_file(request: IngestFileRequest = Body(...)):
         if not local_store.bucket_exists(bucket_name):
             raise HTTPException(status_code=404, detail=f"Bucket {bucket_name} not found.")
 
-        store = LocalStore(local_store._data_dir, bucket_name)
-
-        def _blocking_ingest():
-            with tempfile.TemporaryDirectory() as temp_dir:
-                local_file_path = os.path.join(temp_dir, os.path.basename(file_path))
-                store.get_file(file_path, local_file_path)
-                logger.info(f"Successfully loaded file from storage: {local_file_path}")
-                meta["file_path"] = f"local://{bucket_name}/{file_path}"
-                meta["file_name"] = os.path.basename(file_path)
-                return indexer.add_embedding([local_file_path], [meta], frame_extract_interval=_frame_extract_interval, frame_extract_interval_sparse=_frame_extract_interval_sparse, do_detect_and_crop=_do_detect_and_crop)
-
-        res = await asyncio.to_thread(_blocking_ingest)
+        res = await asyncio.to_thread(_ingest_stored_file, bucket_name, file_path, meta)
 
         return JSONResponse(
             content={"message": f"File successfully processed. db returns {res}"},
@@ -445,6 +478,7 @@ def delete_file_in_db(file_path: str):
         if not (file_path.startswith("local://") or file_path.startswith("http")):
             raise HTTPException(status_code=404, detail="File path should start with 'local://' or 'http(s)://'.")
         
+        chroma_import.forget(file_path)
         res, ids = indexer.delete_by_file_path(file_path)
 
         if res is None and not ids:
@@ -502,6 +536,48 @@ def delete_by_ids(ids: list[str] = Body(..., embed=True)):
         raise HTTPException(status_code=500, detail=f"Error deleting by IDs: {str(e)}")
 
 
+@app.post("/v1/dataprep/delete_by_meta")
+def delete_by_meta(request: DeleteByMetaRequest):
+    """
+    Delete every entry whose metadata matches `filter`, in both collections.
+
+    `filter` uses the retrieval syntax, e.g. {"source": "topic-search", "session_id": "s1"}.
+    It must not be empty: that would match the whole database.
+    """
+    if not request.filter or any(v == [] for v in request.filter.values()):
+        raise HTTPException(status_code=400, detail="'filter' and its list values must not be empty.")
+    try:
+        chroma_import.forget_matching(request.filter)
+        removed_ids = indexer.delete_by_meta(request.filter)
+        return JSONResponse(
+            content={"message": f"Deleted {len(removed_ids)} entries.", "removed_ids": removed_ids},
+            status_code=200,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error deleting by metadata: {str(e)}")
+
+
+@app.post("/v1/dataprep/update_meta")
+def update_meta(request: UpdateMetaRequest):
+    """
+    Change the metadata of every entry of `file_path` without re-embedding it.
+
+    `remove` keys are dropped, then `meta` is merged in. With `new_file_path` the
+    entries move to that path, and the one-time ChromaDB import stops restoring
+    the old one.
+    """
+    for path in (request.file_path, request.new_file_path):
+        if path is not None and not path.startswith("local://"):
+            raise HTTPException(status_code=400, detail="File paths must start with 'local://'.")
+    try:
+        if request.new_file_path:
+            chroma_import.forget(request.file_path)
+        updated = indexer.update_meta(request.file_path, request.meta, request.remove, request.new_file_path)
+        return JSONResponse(content={"updated": updated}, status_code=200)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error updating metadata: {str(e)}")
+
+
 @app.delete("/v1/dataprep/delete_all")
 def clear_db():
     """
@@ -511,6 +587,7 @@ def clear_db():
         JSONResponse: A response indicating success or failure.
     """
     try:
+        chroma_import.cancel()
         res, _ = indexer.delete_all()
         return JSONResponse(
             content={

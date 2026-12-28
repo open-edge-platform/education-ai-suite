@@ -437,7 +437,7 @@ async function ensureVenv(emit, { dir, interpreter, cwd }) {
   await stream(emit, interpreter, ['-m', 'venv', dir], { cwd });
 }
 
-async function installRequirements(emit, { dir, requirements, cwd, upgrade = false }) {
+async function installRequirements(emit, { dir, requirements, cwd, upgrade = false, obsolete = [] }) {
   const python = paths.venvPython(dir);
   if (!fs.existsSync(python)) throw new Error('Create the environment first.');
   emit('Upgrading pip…');
@@ -445,13 +445,23 @@ async function installRequirements(emit, { dir, requirements, cwd, upgrade = fal
   emit(`Installing ${path.basename(requirements)}${upgrade ? ' (upgrading)' : ''} — this takes a while…`);
   const args = ['-m', 'pip', 'install', ...(upgrade ? ['--upgrade'] : []), '-r', requirements, '--no-input'];
   await stream(emit, python, args, { cwd });
+  // pip install never removes what requirements.txt dropped. An upgraded
+  // environment would keep it, and a vulnerability scan would still find it.
+  if (upgrade && obsolete.length) {
+    emit(`Removing packages no longer used: ${obsolete.join(', ')}`);
+    await stream(emit, python, ['-m', 'pip', 'uninstall', '-y', ...obsolete], { cwd });
+  }
 }
+
+// Packages earlier releases installed into the backend environment and this
+// one no longer uses. chromadb: replaced by LanceDB (unfixed CVEs).
+const OBSOLETE_BACKEND_PACKAGES = ['chromadb'];
 
 /**
  * Create / Upgrade / Recreate for one virtual environment. Every option is a
  * zero-arg function because SMART_CLASSROOM_HOME can change at runtime.
  */
-function venvActions({ dir, requirements, cwd, interpreter }) {
+function venvActions({ dir, requirements, cwd, interpreter, obsolete = [] }) {
   const target = async () => ({ dir: dir(), requirements: requirements(), cwd: cwd(), interpreter: await interpreter() });
 
   return [
@@ -473,7 +483,7 @@ function venvActions({ dir, requirements, cwd, interpreter }) {
       requiresBackendStopped: true,
       visible: () => fs.existsSync(paths.venvPython(dir())),
       async run(emit) {
-        await installRequirements(emit, { ...(await target()), upgrade: true });
+        await installRequirements(emit, { ...(await target()), upgrade: true, obsolete });
       },
     },
     {
@@ -866,6 +876,7 @@ const STEPS = [
       dir: () => paths.venvDir(),
       requirements: () => paths.requirementsFile(),
       cwd: () => paths.home(),
+      obsolete: OBSOLETE_BACKEND_PACKAGES,
       interpreter: async () => {
         const found = await findPython();
         if (!found) throw new Error(`No Python interpreter found; install Python ${PYTHON_VERSION} first.`);
@@ -961,11 +972,16 @@ class SetupRunner extends EventEmitter {
   /**
    * @param logs the log store
    * @param options.adminTasks elevation.runAdminTasks, or a stand-in for tests
+   * @param options.backend the backend this app runs, as { running(), stop(),
+   *   start() }; see ensureBackendStopped(). Null where the app runs none.
    */
-  constructor(logs, { adminTasks = elevation.runAdminTasks } = {}) {
+  constructor(logs, { adminTasks = elevation.runAdminTasks, backend = null } = {}) {
     super();
     this.logs = logs;
     this.adminTasks = adminTasks;
+    this.backend = backend;
+    // Set while a backend this runner stopped waits to be started again.
+    this.backendStopped = false;
     // The administrator helper's batch while one runs; see runAdmin().
     this.adminBatch = null;
     // stepId -> the latest model download progress of the step running.
@@ -1143,15 +1159,43 @@ class SetupRunner extends EventEmitter {
    * Windows locks the .pyd/.dll files of a running interpreter, so pip would
    * fail part-way through and leave the environment half-upgraded; the same
    * goes for the GStreamer DLLs its pipelines load.
+   *
+   * A backend this app started is stopped here and started again once setup
+   * has finished (restoreBackend). Its process is asked about, not its port:
+   * a backend loading its models holds those files for minutes before it
+   * listens. A backend the app did not start is only seen by its port, and is
+   * refused, as the app cannot start it again.
    */
-  async checkBackendStopped(action) {
-    if (!action.requiresBackendStopped) return;
+  async ensureBackendStopped(action) {
+    if (!action.requiresBackendStopped || this.backendStopped) return;
+    if (this.backend?.running()) {
+      this.log('Stopping the backend: this step replaces files it has in use. It starts again when setup finishes.');
+      await this.backend.stop();
+      this.backendStopped = true;
+      return;
+    }
     const port = registry.get('backend')?.port;
     if (port && !(await proc.isPortFree(port))) {
       // Coded, because stopping the backend is a different screen: the Setup
       // screen turns this into a button rather than an instruction to go
       // hunting for one.
       throw setupError('Stop the backend first: it has files this step replaces in use.', SETUP_ERROR.BACKEND_RUNNING);
+    }
+  }
+
+  /**
+   * Start the backend ensureBackendStopped() stopped, once setup is idle: the
+   * start guard refuses while it works, and a batch of steps keeps it stopped
+   * until the last one ends, whether they succeeded or not.
+   */
+  async restoreBackend() {
+    if (!this.backendStopped || this.working) return;
+    this.backendStopped = false;
+    this.log('Starting the backend again.');
+    try {
+      await this.backend.start();
+    } catch (error) {
+      this.log(`The backend did not start again: ${error.message}`);
     }
   }
 
@@ -1165,9 +1209,17 @@ class SetupRunner extends EventEmitter {
       return this.state.get(step.id);
     }
 
-    await this.checkBackendStopped(action);
-
+    // Busy first, so the backend cannot be started again between its stop
+    // and the step.
     this.busy = true;
+    try {
+      await this.ensureBackendStopped(action);
+    } catch (error) {
+      this.busy = false;
+      this.emitChanged();
+      throw error;
+    }
+
     this.logs.openSink(LOG_ID);
     this.record(step, { status: STATUS.RUNNING, ...detail('running', { action: action.id }, `${action.label}…`) });
     this.emitChanged();
@@ -1198,6 +1250,7 @@ class SetupRunner extends EventEmitter {
       this.busy = false;
       this.progress.delete(step.id);
       this.emitChanged();
+      await this.restoreBackend();
     }
     return this.state.get(step.id);
   }
@@ -1222,11 +1275,11 @@ class SetupRunner extends EventEmitter {
       outcomes.set(step.id, { step, ok: false, skipped: false, error: null, ...outcome });
 
     try {
-      // Refused before Windows is asked anything, as runStep refuses.
+      // Refused, or the backend stopped, before Windows is asked anything.
       const batch = [];
       for (const entry of entries) {
         try {
-          await this.checkBackendStopped(entry.action);
+          await this.ensureBackendStopped(entry.action);
           batch.push({ ...entry, task: entry.action.adminTask() });
         } catch (error) {
           settle(entry.step, { error });
@@ -1274,6 +1327,7 @@ class SetupRunner extends EventEmitter {
       this.adminBatch = null;
       this.busy = false;
       this.emitChanged();
+      await this.restoreBackend();
     }
     return entries.map(({ step }) => outcomes.get(step.id));
   }
@@ -1373,6 +1427,7 @@ class SetupRunner extends EventEmitter {
     } finally {
       this.autoRunning = false;
       this.emitChanged();
+      await this.restoreBackend();
     }
   }
 

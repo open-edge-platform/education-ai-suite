@@ -4,28 +4,34 @@
 #
 
 import os
+import shutil
 import urllib.parse
 import mimetypes
 import json
 import logging
-from fastapi import APIRouter, Depends, HTTPException, File, UploadFile, BackgroundTasks, Form, Request
+from fastapi import APIRouter, Depends, HTTPException, File, UploadFile, BackgroundTasks, Form, Request, Path
 from fastapi.responses import StreamingResponse, Response
 from sqlalchemy.orm import Session
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 import re
+from utils import meta_filter
 from utils.database import get_db
-from utils.task_service import task_service
+from utils.task_service import SESSION_ARTIFACT_TASK, task_service
 from utils.storage_service import storage_service
 from utils.asset_service import asset_service
 from utils.search_service import search_service
+from utils import session_artifact_service
+from utils.session_artifact_service import SESSION_ID_PATTERN, SessionBusy
 from utils.schemas_task import TaskStatus
-from utils.core_responses import resp_200, fail_task_not_found, fail_process_failed, fail_processing
+from utils.core_responses import BizCode, resp_200, fail_task_not_found, fail_process_failed, fail_processing
 from pydantic import BaseModel, Field
-from typing import Optional, Dict, Any, List
+from typing import Annotated, Literal, Optional, Dict, Any, List
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+SessionIdPath = Annotated[str, Path(pattern=SESSION_ID_PATTERN)]
 
 @router.post("/upload")
 async def upload_video(
@@ -106,6 +112,72 @@ async def ingest_raw_text(
         },
         message="Text ingestion task created successfully"
     )
+
+
+class SessionArtifactRequest(BaseModel):
+    session_id: str = Field(pattern=SESSION_ID_PATTERN)
+    artifact: Literal["transcript", "summary"]
+    text: str
+    meta: Dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/ingest-session-artifact")
+async def ingest_session_artifact(
+    request: SessionArtifactRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db)
+):
+    """Index a class session's transcript or summary, replacing what an earlier run of it indexed."""
+    if not request.text.strip():
+        return resp_200(code=BizCode.BAD_REQUEST, message="'text' must not be empty")
+    if len(request.text.encode("utf-8")) > session_artifact_service.max_text_bytes():
+        return resp_200(code=BizCode.BAD_REQUEST, message="'text' exceeds the document size limit")
+    try:
+        result = await session_artifact_service.ingest(
+            db, background_tasks, request.session_id, request.artifact, request.text, request.meta
+        )
+    except SessionBusy as e:
+        return resp_200(code=BizCode.INDEXING_PENDING, message=str(e))
+    return resp_200(data=result, message="Session artifact ingestion task created")
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_session_content(session_id: SessionIdPath, db: Session = Depends(get_db)):
+    """Remove everything indexed for a class session: artifacts, vectors, topic vectors, rows and tasks."""
+    try:
+        result = await session_artifact_service.delete_session(db, session_id)
+    except SessionBusy as e:
+        return resp_200(code=BizCode.INDEXING_PENDING, message=str(e))
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Failed to delete session {session_id}: {e}")
+        return resp_200(**fail_process_failed(str(e)))
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Nothing indexed for session {session_id}")
+    return resp_200(data=result, message="Session content deleted")
+
+
+@router.delete("/sessions/{session_id}/topics")
+async def delete_session_topics(session_id: SessionIdPath):
+    """Remove a session's topic-search vectors ahead of re-ingesting its topics."""
+    try:
+        deleted = await session_artifact_service.delete_topics(session_id)
+    except Exception as e:
+        logger.error(f"Failed to delete topics of session {session_id}: {e}")
+        return resp_200(**fail_process_failed(str(e)))
+    return resp_200(data={"session_id": session_id, "vectors_deleted": deleted},
+                    message="Session topics deleted")
+
+
+@router.get("/sessions/{session_id}/artifacts")
+async def session_artifact_status(session_id: SessionIdPath, db: Session = Depends(get_db)):
+    """The content hash of each transcript/summary held for a class session, and whether it is indexed."""
+    try:
+        artifacts = await session_artifact_service.artifact_status(db, session_id)
+    except Exception as e:
+        logger.error(f"Failed to read the index state of session {session_id}: {e}")
+        return resp_200(**fail_process_failed(str(e)))
+    return resp_200(data={"session_id": session_id, "artifacts": artifacts}, message="Session artifacts")
 
 @router.post("/upload-ingest")
 async def upload_file_with_ingest(
@@ -276,7 +348,7 @@ async def download_file(request: Request, file_key: str, inline: bool = False):
 
 @router.get("/tags")
 def list_tags(db: Session = Depends(get_db)):
-    """Return all unique tags from successfully stored file assets."""
+    """Return all unique tags of stored file assets and of the class sessions attached to them."""
     rows = db.execute(text("SELECT meta FROM file_assets WHERE meta IS NOT NULL")).fetchall()
     tag_set: set[str] = set()
     for row in rows:
@@ -284,23 +356,153 @@ def list_tags(db: Session = Depends(get_db)):
         if not raw:
             continue
         meta = json.loads(raw) if isinstance(raw, str) else raw
-        tags = meta.get("tags") if isinstance(meta, dict) else None
-        if isinstance(tags, list):
+        if not isinstance(meta, dict):
+            continue
+        links = meta.get(session_artifact_service.LINKS) or {}
+        for tags in [meta.get("tags"), *(m.get("tags") for m in links.values())]:
+            if not isinstance(tags, list):
+                continue
             for t in tags:
                 if isinstance(t, str) and t.strip():
                     tag_set.add(t.strip())
     return resp_200(data=sorted(tag_set), message="Tags retrieved")
+
+def _json_field(raw):
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except Exception:
+            return {}
+    return raw or {}
+
+
+def _task_storage(payload: dict, task_result):
+    """(run_id, file_key, bucket, ocr_text_key) of what a task stored."""
+    f_path = payload.get("file_key")
+    f_bucket = payload.get("bucket") or payload.get("bucket_name")
+    run_id = payload.get("run_id")
+    if not run_id and f_path and f_path.startswith("runs/"):
+        parts = f_path.split("/")
+        if len(parts) > 1:
+            run_id = parts[1]
+    # Check if this task produced an OCR text file
+    task_result = _json_field(task_result)
+    ocr_text_key = task_result.get("ocr_text_key") if isinstance(task_result, dict) else None
+    return run_id, f_path, f_bucket, ocr_text_key
+
+
+def _delete_task_storage(run_id, f_path, f_bucket, ocr_text_key):
+    """Delete a task's stored files: its whole run directory (raw + derived + OCR)
+    when it has one, else the file and its OCR text one by one."""
+    if run_id:
+        run_dir = storage_service.get_run_directory(run_id, bucket_name=f_bucket)
+        if run_dir.exists():
+            shutil.rmtree(run_dir)
+            logger.info(f"Deleted entire run directory: {run_dir} (raw + derived + OCR)")
+        else:
+            logger.warning(f"Run directory not found: {run_dir}")
+        return
+    if f_path and storage_service.file_exists(f_path):
+        storage_service.delete_file(f_path)
+    if ocr_text_key and storage_service.file_exists(ocr_text_key):
+        storage_service.delete_file(ocr_text_key)
+
+
+class DeleteByMetaRequest(BaseModel):
+    filter: Dict[str, Any]
+
+
+_RUNNING = {TaskStatus.PENDING.value, TaskStatus.QUEUED.value, TaskStatus.PROCESSING.value}
+# Tasks an app may have created through this API. Session artifacts are left to
+# DELETE /sessions/{session_id}.
+_APP_TASK_TYPES = ("text_ingest", "file_ingest_only", "file_search")
+
+
+@router.post("/delete-by-meta")
+async def delete_by_meta(request: DeleteByMetaRequest, db: Session = Depends(get_db)):
+    """Delete everything an app ingested or uploaded with matching metadata: the
+    index entries, the stored files and the task records.
+
+    `filter` is the /search filter without ranges, and must include `app`, the
+    key an app tags its own content with; class-session content has no `app`, so
+    this never touches it. Items whose ingest is still running are left alone
+    and counted in `pending`; call again once they have finished.
+    """
+    filters = request.filter
+    problem = meta_filter.problem(filters)
+    if problem:
+        return resp_200(code=BizCode.BAD_REQUEST, message=problem)
+
+    rows = db.execute(
+        text("SELECT id, status, payload, result FROM edu_ai_tasks WHERE task_type IN :types")
+        .bindparams(bindparam("types", expanding=True)),
+        {"types": list(_APP_TASK_TYPES)},
+    ).fetchall()
+    tasks, pending = [], 0
+    for row in rows:
+        record = dict(row._mapping)
+        payload = _json_field(record.get("payload"))
+        if not isinstance(payload, dict) or not meta_filter.matches(_json_field(payload.get("meta")), filters):
+            continue
+        if record.get("status") in _RUNNING:
+            pending += 1
+        else:
+            tasks.append((record["id"], payload, record.get("result")))
+
+    # A file a class session is attached to goes to that session first: its vectors take the
+    # session's metadata, so the filter below no longer matches them.
+    handed, errors = set(), []
+    for task_id, payload, task_result in tasks:
+        f_hash, f_path = (payload.get("file_hash") or "").strip(), _task_storage(payload, task_result)[1]
+        try:
+            if f_hash and f_path and await session_artifact_service.hand_over(db, f_hash, f_path):
+                handed.add(task_id)
+        except Exception as e:
+            logger.error(f"delete-by-meta: could not hand task {task_id} over to its class session: {e}")
+            errors.append(f"task {task_id}: {e}")
+    failed = {e.split(":", 1)[0].removeprefix("task ") for e in errors}
+
+    deleted = await search_service.delete_by_meta(filters)
+    if "error" in deleted:
+        return resp_200(**fail_process_failed(deleted["error"]))
+
+    deleted_tasks = 0
+    for task_id, payload, task_result in tasks:
+        if task_id in failed:
+            continue
+        try:
+            run_id, f_path, f_bucket, ocr_text_key = _task_storage(payload, task_result)
+            _delete_task_storage(run_id, f_path, f_bucket, ocr_text_key)
+            f_hash = (payload.get("file_hash") or "").strip()
+            if f_hash and task_id not in handed:
+                db.execute(text("DELETE FROM file_assets WHERE file_hash = :h AND file_path = :p"),
+                           {"h": f_hash, "p": f_path})
+            db.execute(text("DELETE FROM edu_ai_tasks WHERE id = :tid"), {"tid": task_id})
+            deleted_tasks += 1
+        except Exception as e:
+            logger.error(f"delete-by-meta: could not delete task {task_id}: {e}")
+            errors.append(f"task {task_id}: {e}")
+    db.commit()
+
+    data = {"deleted_entries": len(deleted.get("removed_ids") or []), "deleted_tasks": deleted_tasks,
+            "pending": pending}
+    if errors:
+        return resp_200(code=BizCode.PROCESS_FAILED, message="Deleted with errors", data={**data, "errors": errors})
+    return resp_200(data=data, message="Deleted")
+
 
 @router.delete("/cleanup-task/{task_id}")
 async def delete_specific_task(
     task_id: str,
     db: Session = Depends(get_db)
 ):
-    task_sql = text("SELECT id, payload, result, status FROM edu_ai_tasks WHERE id = :tid")
+    task_sql = text("SELECT id, task_type, payload, result, status FROM edu_ai_tasks WHERE id = :tid")
     task_row = db.execute(task_sql, {"tid": task_id}).fetchone()
     if not task_row:
         return resp_200(**fail_task_not_found())
     record = dict(task_row._mapping)
+    if record.get("task_type") == SESSION_ARTIFACT_TASK:
+        return resp_200(code=BizCode.BAD_REQUEST, message="Session artifacts are removed with their session")
     current_status = record.get("status")
     if current_status == TaskStatus.PROCESSING.value:
         return resp_200(**fail_processing())
@@ -310,51 +512,22 @@ async def delete_specific_task(
     except Exception:
         payload = {}
 
-    f_path = payload.get("file_key")
-    f_bucket = payload.get("bucket") or payload.get("bucket_name")
     f_hash = payload.get("file_hash")
-
-    run_id = payload.get("run_id")
-    if not run_id and f_path and f_path.startswith("runs/"):
-        parts = f_path.split("/")
-        if len(parts) > 1:
-            run_id = parts[1]
-
-    # Check if this task produced an OCR text file
-    task_result = record.get("result")
-    if isinstance(task_result, str):
-        try:
-            task_result = json.loads(task_result)
-        except Exception:
-            task_result = {}
-    ocr_text_key = (task_result or {}).get("ocr_text_key")
+    run_id, f_path, f_bucket, ocr_text_key = _task_storage(payload, record.get("result"))
 
     try:
-        # Strategy: Delete entire run_id directory (includes raw + derived + OCR)
-        if run_id:
-            import shutil
-            run_dir = storage_service.get_run_directory(run_id, bucket_name=f_bucket)
-            if run_dir.exists():
-                shutil.rmtree(run_dir)
-                logger.info(f"Deleted entire run directory: {run_dir} (raw + derived + OCR)")
-            else:
-                logger.warning(f"Run directory not found: {run_dir}")
-        else:
-            # Fallback: delete files individually if run_id cannot be determined
-            logger.warning(f"No run_id found for task {task_id}, falling back to file-by-file deletion")
-            if f_path and storage_service.file_exists(f_path):
-                storage_service.delete_file(f_path)
+        handed_over = bool(f_hash and f_path) and await session_artifact_service.hand_over(db, f_hash.strip(), f_path)
 
-            # Delete OCR text file if exists
-            if ocr_text_key and storage_service.file_exists(ocr_text_key):
-                storage_service.delete_file(ocr_text_key)
+        if not run_id:
+            logger.warning(f"No run_id found for task {task_id}, falling back to file-by-file deletion")
+        _delete_task_storage(run_id, f_path, f_bucket, ocr_text_key)
 
         # If OCR was done, the index is under the .ocr.txt path
         index_path = ocr_text_key or f_path
         if index_path and await search_service.check_file_exists(index_path, bucket_name=f_bucket):
             await search_service.delete_file_index(index_path, bucket_name=f_bucket)
 
-        if f_hash:
+        if f_hash and not handed_over:
             db.execute(text("DELETE FROM file_assets WHERE file_hash = :h"), {"h": f_hash.strip()})
 
         db.execute(text("DELETE FROM edu_ai_tasks WHERE id = :tid"), {"tid": task_id.strip()})
@@ -384,17 +557,40 @@ class QARequest(BaseModel):
     history: List[QAHistoryMessage] = Field(default_factory=list)
     filter: Optional[Dict[str, Any]] = None
 
+
+def _filter_session_ids(filters: Optional[Dict[str, Any]]) -> Optional[List[str]]:
+    value = (filters or {}).get("session_id")
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [v for v in value if isinstance(v, str)] or None
+    return None
+
+
 @router.post("/qa")
-async def qa_ask(request: QARequest):
+async def qa_ask(request: QARequest, db: Session = Depends(get_db)):
     """
     Q&A over uploaded content using retrieval-augmented generation (RAG).
 
     Retrieves relevant chunks from the vector DB for the question, then calls
     the VLM to generate a grounded answer. Accepts an optional conversation
     history for multi-turn chat context.
+
+    A question scoped to class sessions that are still being indexed is not
+    answered (INDEXING_PENDING + pending_sessions); an unscoped one is answered
+    with a `warning` naming the sessions it cannot cover yet.
     """
     if not request.question.strip():
         return resp_200(code=40000, message="'question' must not be empty")
+
+    session_ids = _filter_session_ids(request.filter)
+    pending = session_artifact_service.pending_sessions(db, session_ids)
+    if session_ids and pending:
+        return resp_200(
+            code=BizCode.INDEXING_PENDING,
+            message="Some selected sessions are still being indexed; try again shortly.",
+            data={"pending_sessions": pending},
+        )
 
     from utils.qa_service import qa_service
 
@@ -411,13 +607,14 @@ async def qa_ask(request: QARequest):
             data={"sources": result.get("sources", [])},
         )
 
-    return resp_200(
-        data={
-            "answer": result["answer"],
-            "sources": result.get("sources", []),
-        },
-        message="Answer generated",
-    )
+    data = {
+        "answer": result["answer"],
+        "sources": result.get("sources", []),
+    }
+    if pending:
+        data["warning"] = "Some class sessions are still being indexed and are not covered by this answer."
+        data["pending_sessions"] = pending
+    return resp_200(data=data, message="Answer generated")
 @router.delete("/files/{file_hash}")
 async def delete_file_by_hash(
     file_hash: str,
@@ -469,6 +666,12 @@ async def delete_file_by_hash(
         if storage_service.file_exists(candidate):
             ocr_text_key = candidate
 
+    try:
+        handed_over = await session_artifact_service.hand_over(db, f_hash, f_path)
+    except Exception as e:
+        logger.error(f"Failed to hand {f_path} over to its class session: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to hand the file over to its class session: {e}")
+
     logger.info(f"Deleting file from LocalStorage: {f_path}")
     try:
         # Strategy: Delete entire run_id directory (includes raw + derived + OCR)
@@ -505,18 +708,18 @@ async def delete_file_by_hash(
 
     # If OCR was done, the index is under the .ocr.txt path
     index_path = ocr_text_key or f_path
-    logger.info(f"Deleting indices from ChromaDB: {index_path}")
+    logger.info(f"Deleting indices from the vector DB: {index_path}")
     try:
-        chroma_exists = await search_service.check_file_exists(index_path, bucket_name=f_bucket)
-        if chroma_exists:
+        index_exists = await search_service.check_file_exists(index_path, bucket_name=f_bucket)
+        if index_exists:
             await search_service.delete_file_index(index_path, bucket_name=f_bucket)
             deletion_results["index_deleted"] = True
-            logger.info(f"Deleted index from ChromaDB: {index_path}")
+            logger.info(f"Deleted index from the vector DB: {index_path}")
         else:
-            logger.warning(f"Index not found in ChromaDB: {index_path}")
+            logger.warning(f"Index not found in the vector DB: {index_path}")
             deletion_results["index_deleted"] = True
     except Exception as e:
-        error_msg = f"Failed to delete from ChromaDB: {str(e)}"
+        error_msg = f"Failed to delete from the vector DB: {str(e)}"
         deletion_results["errors"].append(error_msg)
         logger.error(error_msg)
         if not force:
@@ -525,8 +728,10 @@ async def delete_file_by_hash(
 
     logger.info(f"Deleting metadata from file_assets: {f_hash}")
     try:
-        result = db.execute(text("DELETE FROM file_assets WHERE file_hash = :h"), {"h": f_hash})
-        if result.rowcount > 0:
+        result = db.execute(
+            text("DELETE FROM file_assets WHERE file_hash = :h AND file_path = :p"), {"h": f_hash, "p": f_path}
+        )
+        if result.rowcount > 0 or handed_over:
             deletion_results["metadata_deleted"] = True
             logger.info(f"Deleted metadata from file_assets: {f_hash}")
         else:
@@ -715,6 +920,12 @@ async def list_all_files(
 
             if ocr_text_key:
                 file_info["ocr_text_key"] = ocr_text_key
+
+            if isinstance(meta, dict) and meta.get("source") == session_artifact_service.SOURCE:
+                session_name = meta.get("session_name") or meta.get("session_id")
+                file_info["session_id"] = meta.get("session_id")
+                file_info["session_name"] = session_name
+                file_info["label"] = f"{session_name} · {meta.get('artifact')}"
 
             files_info.append(file_info)
 

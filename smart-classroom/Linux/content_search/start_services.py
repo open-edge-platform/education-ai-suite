@@ -42,12 +42,12 @@ def _load_config_to_env(config_path: str = "config.yaml") -> None:
             if v is not None:
                 os.environ[k] = str(v)
 
-        # ChromaDB
-        chroma = cs.get("chromadb", {})
-        _set("CHROMA_HOST", chroma.get("host", "127.0.0.1"))
-        _set("CHROMA_PORT", chroma.get("port", "9090"))
-        _set("CHROMA_DATA_DIR", chroma.get("data_dir", "./data/chroma_data"))
-        _set("CHROMA_EXE", chroma.get("chroma_exe"))
+        # Vector DB: embedded LanceDB, opened by the ingest service itself
+        vector_db = cs.get("vector_db") or {}
+        _set("LANCE_DATA_DIR", vector_db.get("data_dir", "./data/lance_data"))
+        # Where releases that used ChromaDB kept the index; the ingest service
+        # imports it once (providers/file_ingest_and_retrieve/chroma_import.py).
+        _set("LEGACY_CHROMA_DATA_DIR", (cs.get("chromadb") or {}).get("data_dir", "./data/chroma_data"))
 
         # Local Storage
         storage = cs.get("storage", {})
@@ -86,6 +86,10 @@ def _load_config_to_env(config_path: str = "config.yaml") -> None:
         _set("FRAME_EXTRACT_INTERVAL_SPARSE", str(ingest.get("frame_extract_interval_sparse", 90)))
         _set("DO_DETECT_AND_CROP", str(ingest.get("do_detect_and_crop", False)).lower())
         _set("INGEST_DEVICE", ingest.get("doc_embedding_device", "CPU"))
+        _set("INGEST_CPU_THREADS", ingest.get("cpu_threads", 0))
+        if str(ingest.get("doc_embedding_device", "CPU")).upper() != "CPU":
+            print("[launcher] Warning: file_ingest.doc_embedding_device is not CPU; session "
+                  "auto-ingest will then compete with text generation for the GPU.")
         _set("VISUAL_EMBEDDING_MODEL", ingest.get("visual_embedding_model", "CLIP/clip-xlm-roberta-base-vit-b-32"))
         _set("DOC_EMBEDDING_MODEL", ingest.get("doc_embedding_model", "intfloat/multilingual-e5-small"))
 
@@ -107,6 +111,8 @@ def _load_config_to_env(config_path: str = "config.yaml") -> None:
 
         # Video Summarization
         _set("VIDEO_SUMMARIZATION_ENABLED", str(cs.get("video_summarization_enabled", True)).lower())
+
+        _set("SESSION_INGEST_MAX_INFLIGHT", (cs.get("session_ingest") or {}).get("max_inflight", 1))
 
         # Q&A
         qa = cs.get("qa", {})
@@ -212,6 +218,23 @@ def _check_health(host: str, port: int, path: str = "") -> bool:
 def _env(key: str, default: str) -> str:
     return os.environ.get(key, default)
 
+def _ingest_thread_env() -> Dict[str, str]:
+    """Cap the ingest server's native thread pools to INGEST_CPU_THREADS (<= 0 leaves them alone).
+
+    OpenVINO inference threads are capped separately, by the models themselves.
+    """
+    try:
+        threads = int(_env("INGEST_CPU_THREADS", "0"))
+    except ValueError:
+        print("[launcher] Warning: file_ingest.cpu_threads is not an integer; not capping threads.")
+        return {}
+    if threads <= 0:
+        return {}
+    return {key: str(threads) for key in (
+        "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS", "RAYON_NUM_THREADS", "LANCE_CPU_THREADS",
+    )}
+
 def _get_health_json(host: str, port: int, path: str) -> Optional[dict]:
     """GET a JSON health endpoint and return the parsed body, or None on failure."""
     try:
@@ -269,7 +292,7 @@ def _wait_for_main_app() -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Start services via Environment Variables.")
-    parser.add_argument("--services", nargs="+", default=["chromadb", "preprocess", "ingest", "main_app"])
+    parser.add_argument("--services", nargs="+", default=["preprocess", "ingest", "main_app"])
     parser.add_argument("--config", type=str, default="config.yaml",
                         help="Path to config.yaml (relative to smart-classroom/ or absolute)")
     args = parser.parse_args()
@@ -288,6 +311,11 @@ def main() -> None:
     for v in args.services:
         requested.extend(p.strip().lower() for p in v.split(",") if p.strip())
     requested = list(dict.fromkeys(requested))
+    if "chromadb" in requested:
+        # The vector DB is embedded in the ingest service now; there is no
+        # separate service to start.
+        print("[launcher] 'chromadb' is no longer a separate service (LanceDB runs inside ingest), ignored.")
+        requested.remove("chromadb")
 
     # Skip video preprocess service when video summarization is globally disabled
     vs_enabled = _env("VIDEO_SUMMARIZATION_ENABLED", "true").lower() in ("true", "1", "yes")
@@ -300,28 +328,9 @@ def main() -> None:
     logs_dir = CONTENT_SEARCH_DIR / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)
 
-    chroma_exe = _env("CHROMA_EXE", "")
-    if chroma_exe:
-        chroma_cmd = [chroma_exe, "run",
-                      "--host", _env("CHROMA_HOST", "127.0.0.1"),
-                      "--port", _env("CHROMA_PORT", "9090"),
-                      "--path", _env("CHROMA_DATA_DIR", "./data/chroma_data")]
-    else:
-        chroma_cmd = [sys.executable, "-c", "from chromadb.cli.cli import app; app()",
-                      "run",
-                      "--host", _env("CHROMA_HOST", "127.0.0.1"),
-                      "--port", _env("CHROMA_PORT", "9090"),
-                      "--path", _env("CHROMA_DATA_DIR", "./data/chroma_data")]
-
     # Each service: cmd, cwd, extra_env, health check (host, port, path), timeout
     # health path="" means TCP-only check
     services_meta = {
-        "chromadb": {
-            "cmd": chroma_cmd,
-            "cwd": CONTENT_SEARCH_DIR,
-            "health": (_env("CHROMA_HOST", "127.0.0.1"), int(_env("CHROMA_PORT", "9090")), ""),
-            "health_timeout": 60,
-        },
         "preprocess": {
             "cmd": [sys.executable, "-m", "uvicorn", "providers.video_preprocess.server:app",
                     "--host", _env("PREPROCESS_HOST", "127.0.0.1"),
@@ -336,8 +345,9 @@ def main() -> None:
                     "--port", _env("INGEST_PORT", "9990")],
             "cwd": CONTENT_SEARCH_DIR,
             "health": (_env("INGEST_HOST", "127.0.0.1"), int(_env("INGEST_PORT", "9990")), "/v1/dataprep/health"),
+            "extra_env": _ingest_thread_env(),
             # Binds :9990 only after CLIP + the document embedding model are
-            # loaded and the id maps are rebuilt from ChromaDB, all at import;
+            # loaded and the id maps are rebuilt from the vector DB, all at import;
             # warm starts take ~40s, a first run that downloads the models needs
             # the rest of this budget.
             "health_timeout": 300,
@@ -348,7 +358,7 @@ def main() -> None:
                     "--port", _env("CS_PORT", "9011")],
             "cwd": CONTENT_SEARCH_DIR,
             # Liveness, not the aggregate /api/v1/system/health: that one only
-            # turns 200 once chromadb/ingest/preprocess are ready too, which is
+            # turns 200 once ingest/preprocess are ready too, which is
             # what the loop below is separately waiting for (ingest alone gets
             # 300s). Gating main_app on it would time out on a slow ingest.
             "health": (_env("CS_HOST", "127.0.0.1"), int(_env("CS_PORT", "9011")), "/api/v1/system/ping"),

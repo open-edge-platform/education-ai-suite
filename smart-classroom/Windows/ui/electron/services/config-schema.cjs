@@ -91,6 +91,12 @@ const FEATURE_GROUPS = [
     detail: 'Grade exam papers against a rubric. Adds a conversion environment and a layout detection model.',
     features: ['grading'],
   },
+  {
+    id: 'prep',
+    label: 'Course preparation',
+    detail: 'Turn teacher materials into a lesson plan and a summary before class.',
+    features: ['content_gen', 'course_prep'],
+  },
 ];
 
 // `onboarding` on a field: where the setup assistant shows it. A feature
@@ -168,6 +174,12 @@ const SUBGROUPS = [
     node: 'content_search.video_preprocess',
   },
   { id: 'csQa', group: 'contentSearch', label: 'Question answering', node: 'content_search.qa' },
+  {
+    id: 'csSessionIngest',
+    group: 'contentSearch',
+    label: 'Class session indexing',
+    node: 'content_search.session_ingest',
+  },
 ];
 
 const FIELDS = [
@@ -864,6 +876,18 @@ const FIELDS = [
     options: ['CPU', 'GPU'],
   },
   {
+    path: 'content_search.file_ingest.cpu_threads',
+    file: CONFIG,
+    group: 'contentSearch',
+    subgroup: 'csIngest',
+    label: 'Ingest CPU threads',
+    type: 'number',
+    min: 0,
+    max: 256,
+    integer: true,
+    help: 'Caps the CPU threads the ingest service uses, so indexing does not slow a running class. 0 = no cap.',
+  },
+  {
     path: 'content_search.file_ingest.frame_extract_interval',
     file: CONFIG,
     group: 'contentSearch',
@@ -1123,6 +1147,72 @@ const FIELDS = [
     max: 100,
     integer: true,
     help: 'Minimum relevance (0-100) for a chunk to be used as context.',
+  },
+  {
+    path: 'content_search.session_ingest.enabled',
+    file: CONFIG,
+    group: 'contentSearch',
+    subgroup: 'csSessionIngest',
+    label: 'Index class sessions',
+    type: 'boolean',
+    help: 'Add each session\'s transcript and summary to Content Search, so Search and Q&A can use them.',
+  },
+  {
+    path: 'content_search.session_ingest.transcript',
+    file: CONFIG,
+    group: 'contentSearch',
+    subgroup: 'csSessionIngest',
+    label: 'Index transcripts',
+    type: 'boolean',
+  },
+  {
+    path: 'content_search.session_ingest.summary',
+    file: CONFIG,
+    group: 'contentSearch',
+    subgroup: 'csSessionIngest',
+    label: 'Index summaries',
+    type: 'boolean',
+  },
+  {
+    path: 'content_search.session_ingest.max_inflight',
+    file: CONFIG,
+    group: 'contentSearch',
+    subgroup: 'csSessionIngest',
+    label: 'Concurrent indexing jobs',
+    type: 'number',
+    min: 1,
+    max: 8,
+    integer: true,
+  },
+  {
+    path: 'content_search.session_ingest.retries',
+    file: CONFIG,
+    group: 'contentSearch',
+    subgroup: 'csSessionIngest',
+    label: 'Retries',
+    type: 'number',
+    min: 0,
+    max: 10,
+    integer: true,
+    help: 'Retries after a failed attempt, with exponential backoff.',
+  },
+  {
+    path: 'content_search.session_ingest.defer_while_text_gen_busy',
+    file: CONFIG,
+    group: 'contentSearch',
+    subgroup: 'csSessionIngest',
+    label: 'Wait while text generation runs',
+    type: 'boolean',
+    help: 'Hold new indexing jobs while a summary or mind map is being generated.',
+  },
+  {
+    path: 'content_search.session_ingest.defer_while_asr_busy',
+    file: CONFIG,
+    group: 'contentSearch',
+    subgroup: 'csSessionIngest',
+    label: 'Wait while transcribing',
+    type: 'boolean',
+    help: 'Hold new indexing jobs while a transcription is running.',
   },
 
   // -------------------------------------------------------------------------
