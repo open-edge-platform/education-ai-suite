@@ -12,6 +12,13 @@ import { getSessionArtifactText, type SessionArtifact } from '../../services/api
 import { cleanJsMindContent } from '../../utils/jsmindData';
 import { formatSecondsToTime } from '../../utils/timeUtils';
 import { reportUrlTransform } from '../../utils/reportMarkdown';
+import {
+  markAppliedEdit,
+  parseCorrectionRecord,
+  type CorrectionEdit,
+  type CorrectionRecord,
+  type MarkedText,
+} from '../../utils/correctionRecord';
 
 /** One speaker's turn, after the consecutive lines of it have been joined. */
 interface ChatTurn {
@@ -202,6 +209,126 @@ const StatsPreview: React.FC<{ stats: ClassStats }> = ({ stats }) => {
   );
 };
 
+const Marked: React.FC<{ parts: MarkedText; className: string }> = ({ parts, className }) => (
+  <>
+    {parts[0]}
+    <mark className={className}>{parts[1]}</mark>
+    {parts[2]}
+  </>
+);
+
+const editTime = (e: CorrectionEdit) => (e.start == null ? '' : formatSecondsToTime(e.start));
+
+/**
+ * What the correct stage changed. The transcript itself already reads corrected,
+ * so this is the only place the teacher can see what the model touched, and
+ * what it proposed but the checks turned down.
+ */
+const CorrectionsPreview: React.FC<{ record: CorrectionRecord }> = ({ record }) => {
+  const { t } = useTranslation();
+  const { applied, rejected } = record;
+
+  const tiles = [
+    { key: 'applied', value: applied.length, label: t('history.corrections.applied', 'Applied') },
+    { key: 'rejected', value: rejected.length, label: t('history.corrections.rejected', 'Rejected') },
+    { key: 'segments', value: record.segments, label: t('history.corrections.segments', 'Segments') },
+    {
+      key: 'batches',
+      value: record.batches,
+      label: t('history.corrections.batches', 'Batches'),
+      text:
+        record.batches != null && record.failedBatches
+          ? t('history.corrections.batchesFailed', '{{failed}} of {{total}} failed', {
+              failed: record.failedBatches,
+              total: record.batches,
+            })
+          : undefined,
+    },
+    {
+      key: 'elapsed',
+      value: record.elapsedSec,
+      label: t('history.duration', 'Duration'),
+      text: record.elapsedSec != null ? `${record.elapsedSec.toFixed(1)} s` : undefined,
+    },
+  ].filter((tile) => tile.value != null);
+
+  return (
+    <div className="artifact-modal-stats">
+      <div className="artifact-stat-tiles">
+        {tiles.map((tile) => (
+          <div key={tile.key} className="artifact-stat-tile">
+            <span className="artifact-stat-value">{tile.text ?? tile.value}</span>
+            <span className="artifact-stat-label">{tile.label}</span>
+          </div>
+        ))}
+      </div>
+
+      <h4 className="artifact-stat-board-title">
+        {t('history.corrections.appliedTitle', 'Changes made to the transcript')}
+      </h4>
+      {applied.length === 0 ? (
+        <div className="artifact-modal-note">
+          {t('history.corrections.noneApplied', 'Nothing in the transcript was changed.')}
+        </div>
+      ) : (
+        <table className="artifact-modal-topics artifact-corrections">
+          <thead>
+            <tr>
+              <th>{t('history.topicTime', 'When')}</th>
+              <th>{t('history.corrections.before', 'Before')}</th>
+              <th>{t('history.corrections.after', 'After')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {applied.map((e, i) => {
+              const marked = markAppliedEdit(e);
+              return (
+                <tr key={`applied-${e.id ?? 'x'}-${i}`}>
+                  <td className="artifact-topic-time">{editTime(e)}</td>
+                  <td>
+                    {marked ? <Marked parts={marked.before} className="correction-wrong" /> : e.before ?? e.wrong}
+                  </td>
+                  <td>
+                    {marked ? <Marked parts={marked.after} className="correction-right" /> : e.after ?? e.right}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+
+      {rejected.length > 0 && (
+        <>
+          <h4 className="artifact-stat-board-title artifact-corrections-rejected-title">
+            {t('history.corrections.rejectedTitle', 'Proposed but not applied')}
+          </h4>
+          <table className="artifact-modal-topics artifact-corrections">
+            <thead>
+              <tr>
+                <th>{t('history.topicTime', 'When')}</th>
+                <th>{t('history.corrections.wrong', 'Text')}</th>
+                <th>{t('history.corrections.right', 'Proposed')}</th>
+                <th>{t('history.corrections.reason', 'Why not')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rejected.map((e, i) => (
+                <tr key={`rejected-${e.id ?? 'x'}-${i}`}>
+                  <td className="artifact-topic-time">{editTime(e)}</td>
+                  <td>{e.wrong ?? ''}</td>
+                  <td>{e.right ?? ''}</td>
+                  <td>{t(`history.corrections.reasons.${e.reason}`, e.reason ?? '')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+    </div>
+  );
+};
+
 /**
  * The mind map, drawn from the node tree the stage wrote.
  *
@@ -322,10 +449,21 @@ const StageArtifactModal: React.FC<StageArtifactModalProps> = ({
   // Both JSON kinds are written by a stage rather than by a model, so a parse
   // failure here means a truncated or half-written file: report it as one
   // instead of rendering an empty panel.
-  const json = useMemo<{ topics?: Topic[]; stats?: ClassStats; error?: string }>(() => {
-    if (!text || (artifact.kind !== 'topics' && artifact.kind !== 'stats')) return {};
+  const json = useMemo<{
+    topics?: Topic[];
+    stats?: ClassStats;
+    corrections?: CorrectionRecord;
+    error?: string;
+  }>(() => {
+    if (
+      !text ||
+      (artifact.kind !== 'topics' && artifact.kind !== 'stats' && artifact.kind !== 'corrections')
+    ) {
+      return {};
+    }
     try {
       if (artifact.kind === 'topics') return { topics: parseTopics(text) };
+      if (artifact.kind === 'corrections') return { corrections: parseCorrectionRecord(text) };
       const parsed = JSON.parse(text);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('class_statistics.json is not an object');
@@ -354,7 +492,7 @@ const StageArtifactModal: React.FC<StageArtifactModalProps> = ({
       );
     }
 
-    if (artifact.kind === 'topics' || artifact.kind === 'stats') {
+    if (artifact.kind === 'topics' || artifact.kind === 'stats' || artifact.kind === 'corrections') {
       if (json.error) {
         return (
           <div className="artifact-modal-error">
@@ -363,6 +501,9 @@ const StageArtifactModal: React.FC<StageArtifactModalProps> = ({
             })}
           </div>
         );
+      }
+      if (artifact.kind === 'corrections') {
+        return <CorrectionsPreview record={json.corrections ?? { applied: [], rejected: [] }} />;
       }
       if (artifact.kind === 'stats') {
         return <StatsPreview stats={json.stats ?? {}} />;

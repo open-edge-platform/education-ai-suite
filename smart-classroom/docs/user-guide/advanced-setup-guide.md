@@ -25,6 +25,7 @@ The application uses a modular feature architecture. You can enable or disable i
 ```yaml
 features:
   asr:                { enabled: true }   # Speech-to-text transcription
+  asr_correction:     { enabled: false }  # LLM correction of ASR errors
   summary:            { enabled: true }   # AI class summary / report
   mindmap:            { enabled: true }   # Mind map generation
   topic_segmentation: { enabled: true }
