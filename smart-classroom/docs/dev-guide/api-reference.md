@@ -24,7 +24,7 @@ The main backend is a FastAPI application on port `8000`. Most integrations need
 |---|---|---|---|---|
 | Smart Classroom backend | 8000 | Yes | Yes | Session, audio pipeline, report, VA, OCR and `/v1/chat/completions` endpoints. |
 | Content Search API | 9011 | Yes | Yes | `/api/v1/object`, `/api/v1/task`, `/api/v1/system`. On Linux, call it through port 8000 (see below). |
-| Grading API | 9012 | Yes | No | Disabled by default (`features.grading.enabled: false`). |
+| Grading API | 9012 | Yes | Yes | Disabled by default (`features.grading.enabled: false`). On Linux, call it through port 8000 at `/grading-api` (see below). |
 | Metrics manager | 9095 | Yes | No | Resource utilization service. The backend reads it for `/metrics`. |
 | MediaMTX | 8554 (RTSP), 8888 (HLS), 8889 (WebRTC) | Yes | Yes | Stream URLs for the annotated video returned by the VA API. |
 
@@ -73,7 +73,7 @@ UI is installed. Call `GET /features` to find out which features are enabled; th
 | `board_ocr` | `/board-ocr/*` (Windows) |
 | `report` | `/report/*` |
 | `content_search`, `qa` | Starts the Content Search services on port 9011 |
-| `grading` | Starts the Grading service on port 9012 (Windows) |
+| `grading` | Starts the Grading service on port 9012 |
 | `content_gen`, `course_prep` | `/api/v1/content-gen/*` and `/api/v1/course-prep/*` |
 
 On Windows, the VA pipeline routes and `/class-statistics` are always mounted.
@@ -235,7 +235,7 @@ All paths are on port `8000` unless stated otherwise. The Windows and Linux colu
 | Service | Platforms | Reference |
 |---|---|---|
 | Content Search (`:9011`; Linux through `:8000`) | Windows, Linux | [Content Search API](content-search/Content_search_API.md), [Session Ingest API](content-search/session-auto-ingest/session-ingest-api.md), plus [File Ingest and Retrieve](content-search/file_ingest_and_retrieve/API_GUIDE.md), [Video Preprocess](content-search/video_preprocess/API_GUIDE.md) and [VLM Serving](content-search/vlm_openvino_serving/API_GUIDE.md) for the internal services |
-| Grading (`:9012`) | Windows | [Grading API](grading/API_GUIDE.md) |
+| Grading (`:9012`; Linux through `:8000/grading-api`) | Windows, Linux | [Grading API](grading/API_GUIDE.md) |
 
 ---
 

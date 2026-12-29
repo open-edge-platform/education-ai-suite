@@ -7,6 +7,12 @@ http://127.0.0.1:9012
 ```
 
 Every route below is prefixed with `/api/v1`.
+
+On Linux the service runs inside the app container. Call it through port 8000
+with `/grading-api` in place of `/api/v1` (for example
+`http://<host>:8000/grading-api/health`). `paper_path` and `rubric_path` are
+paths inside the container; put the papers under `storage/`, which is mounted at
+`/app/storage`. `GET /api/v1/fs/list` is not available on Linux.
 ---
 
 ## Overview
@@ -16,7 +22,7 @@ Every route below is prefixed with `/api/v1`.
 | GET | `/api/v1/health` | Service health incl. backend dependencies |
 | GET | `/api/v1/grading/config` | Read effective grading config |
 | PUT | `/api/v1/grading/config` | Update grading config |
-| GET | `/api/v1/fs/list` | List a directory on disk (deprecated) |
+| GET | `/api/v1/fs/list` | List a directory on disk (deprecated, Windows only) |
 | GET | `/api/v1/rubrics` | List rubric files |
 | POST | `/api/v1/rubrics/upload` | Upload a rubric file |
 | GET | `/api/v1/rubrics/{filename}/content` | Read a rubric's content |

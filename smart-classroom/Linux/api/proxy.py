@@ -36,6 +36,9 @@ logger = logging.getLogger(__name__)
 # "/api/v1" wholesale: "/api/v1/sessions" belongs to the main app.
 _CONTENT_SEARCH_PREFIXES = ("/api/v1/object", "/api/v1/task", "/api/v1/system")
 
+# Same prefix the UI's Vite dev proxy uses; rewritten to the service's /api/v1.
+_GRADING_PREFIX = "/grading-api"
+
 # Hop-by-hop headers must not be forwarded (RFC 7230 §6.1). "host" is dropped
 # too so httpx sets it from the upstream target URL. "content-length" is dropped
 # on the *response* path because we re-stream the body.
@@ -57,7 +60,7 @@ _HOP_BY_HOP = frozenset(
 # from the proxy prefixes so ``main.py`` can extend the fallback's reserved set.
 PROXY_RESERVED_SEGMENTS = frozenset(
     prefix.lstrip("/").split("/", 1)[0]
-    for prefix in _CONTENT_SEARCH_PREFIXES
+    for prefix in (*_CONTENT_SEARCH_PREFIXES, _GRADING_PREFIX)
 )
 
 
@@ -147,6 +150,29 @@ def register_proxy_routes(app: FastAPI) -> None:
         ", ".join(_CONTENT_SEARCH_PREFIXES),
         cs_base,
     )
+
+    from model_manager.feature_bootstrap import resolve_effective_features
+
+    if not resolve_effective_features().is_enabled("grading"):
+        return
+    grading = getattr(config, "grading", None)
+    grading_host = str(getattr(grading, "host_addr", "127.0.0.1")) if grading is not None else "127.0.0.1"
+    grading_port = int(getattr(grading, "port", 9012)) if grading is not None else 9012
+    grading_base = f"http://{grading_host}:{grading_port}/api/v1"
+
+    async def grading_proxy(request: Request, full_path: str):
+        target = f"{grading_base}/{full_path}"
+        if request.url.query:
+            target = f"{target}?{request.url.query}"
+        return await _passthrough(request, target)
+
+    app.add_api_route(
+        f"{_GRADING_PREFIX}/{{full_path:path}}",
+        grading_proxy,
+        methods=methods,
+        include_in_schema=False,
+    )
+    logger.info("Reverse proxy registered: %s -> %s", _GRADING_PREFIX, grading_base)
 
 
 async def close_proxy_client(app: FastAPI) -> None:

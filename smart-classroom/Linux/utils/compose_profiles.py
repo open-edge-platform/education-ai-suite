@@ -74,6 +74,7 @@ _FEATURE_PROFILES: Dict[str, FrozenSet[str]] = {
     # Before-class generation runs on text_gen only; no recording is needed.
     "content_gen":         frozenset({"text-gen"}),
     "course_prep":         frozenset({"text-gen"}),
+    "grading":             frozenset({"text-gen"}),
 }
 
 # Known profile names, for validating/ordering output deterministically.

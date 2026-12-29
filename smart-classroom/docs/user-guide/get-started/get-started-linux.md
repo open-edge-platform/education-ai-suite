@@ -41,6 +41,7 @@ features:
   content_search:     { enabled: true }   # Multimodal search + RAG service (port 9011)
   qa:                 { enabled: true }   # RAG-based Q&A over uploaded materials
   report:             { enabled: true }   # Class report (DOCX); needs summary, mindmap, topic_segmentation
+  grading:            { enabled: false }  # Exam grading API (/grading-api on port 8000)
 ```
 
 ### B. Default Configuration
