@@ -1,0 +1,19 @@
+layout_detection:
+  # model_hub default lives in the grading component config.yaml (models.model_hub);
+  # with config_source=parent-override the parent smart-classroom value wins if set.
+  repo_id: "PaddlePaddle/PP-DocLayoutV2_onnx"
+  # paths are absolute, or relative to the grading component root.
+  # defaults point at the shared smart-classroom/models/detection_model.
+  download_dir: "../../models/detection_model/PP-DocLayoutV2_onnx"
+  model_dir: "../../models/detection_model/PP-DocLayoutV2-ov"
+
+  precision: "fp16"
+  npu_compatible: false
+
+  # detection service
+  host: "127.0.0.1"
+  port: 9902
+  device: "GPU"
+  threshold: 0.5
+  timeout: 300
+  max_retries: 2
