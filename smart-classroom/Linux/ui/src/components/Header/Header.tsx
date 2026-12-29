@@ -292,6 +292,9 @@ const HeaderBar: React.FC<HeaderBarProps> = ({ projectName, featureGuard, onView
       case 'transcribing':
         setAudioNotification(t('notifications.loadingTranscript'));
         break;
+      case 'correcting':
+        setAudioNotification(t('notifications.correctingTranscript'));
+        break;
       case 'summarizing':
         if (summaryLoading) {
           setAudioNotification(t('notifications.generatingSummary'));
@@ -596,6 +599,7 @@ const HeaderBar: React.FC<HeaderBarProps> = ({ projectName, featureGuard, onView
       registeredSessionRef.current = null;
       const stages: SessionStage[] = [];
       if (withMic && featureGuard.hasFeature('asr')) stages.push('transcribe');
+      if (withMic && featureGuard.hasFeature('asr') && featureGuard.hasFeature('asr_correction')) stages.push('correct');
       if (withMic && featureGuard.hasFeature('summary')) stages.push('summarize');
       if (withCameras) stages.push('video_analytics');
       if (stages.length > 0) {
@@ -716,7 +720,10 @@ const HeaderBar: React.FC<HeaderBarProps> = ({ projectName, featureGuard, onView
           console.error('🎙️ Failed to persist live transcript:', persistErr);
         }
         dispatch(finishTranscript());
-        dispatch(transcriptionComplete({ enableSummary: featureGuard.hasFeature('summary') }));
+        dispatch(transcriptionComplete({
+          enableSummary: featureGuard.hasFeature('summary'),
+          enableCorrection: featureGuard.hasFeature('asr_correction'),
+        }));
         console.log('🎙️ Audio processing may continue (transcription → summary → mindmap)');
       } else if (!hasAudioDevices) {
         console.log('🎙️ No audio devices - preserving audio status as no-devices');

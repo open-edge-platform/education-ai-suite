@@ -34,6 +34,7 @@ Features are enabled or disabled through the `features:` block in `config.yaml`.
 ```yaml
 features:
   asr:                { enabled: true }   # Speech-to-text transcription
+  asr_correction:     { enabled: false }  # LLM correction of ASR errors in the transcript
   summary:            { enabled: true }   # AI class summary 
   mindmap:            { enabled: true }   # Mind map generation
   topic_segmentation: { enabled: true }

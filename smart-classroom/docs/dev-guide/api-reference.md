@@ -66,7 +66,7 @@ UI is installed. Call `GET /features` to find out which features are enabled; th
 | Feature id | Routes it mounts |
 |---|---|
 | `asr` | `/upload-audio`, `/transcribe`, `/devices` and `/stop-mic` (Windows), `/live-transcript` (Linux) |
-| `asr_correction` | `/correct-transcript` (Windows) |
+| `asr_correction` | `/correct-transcript` |
 | `summary` | `/summarize` |
 | `mindmap` | `/mindmap` |
 | `topic_segmentation` | `/content-segmentation` |
@@ -142,7 +142,7 @@ All paths are on port `8000` unless stated otherwise. The Windows and Linux colu
 |---|---|---|:-:|:-:|---|
 | POST | `/upload-audio` | Upload an audio file | ✓ | ✓ | [below](#post-upload-audio) |
 | POST | `/transcribe` | Transcribe audio (NDJSON stream) | ✓ | ✓ | [below](#post-transcribe) |
-| POST | `/correct-transcript` | Correct ASR errors in the transcript with the LLM | ✓ | – | [below](#post-correct-transcript) |
+| POST | `/correct-transcript` | Correct ASR errors in the transcript with the LLM | ✓ | ✓ | [below](#post-correct-transcript) |
 | GET | `/devices` | List microphone devices | ✓ | – | [below](#get-devices) |
 | POST | `/stop-mic` | Stop microphone recording | ✓ | – | [below](#post-stop-mic) |
 | POST | `/live-transcript` | Save a transcript produced in the browser | – | ✓ | [below](#post-live-transcript) |
@@ -259,7 +259,7 @@ All paths are on port `8000` unless stated otherwise. The Windows and Linux colu
 | Stage | Feature | Input | Runs after | Windows name | Linux name |
 |---|---|---|---|---|---|
 | Transcription | `asr` | `audio_path` | – | `transcribe` | `transcribe` |
-| Transcript correction (optional) | `asr_correction` | transcript | transcription | `correct` | – |
+| Transcript correction (optional) | `asr_correction` | transcript | transcription | `correct` | `correct` |
 | Summary | `summary` | transcript | transcription | `summarize` | `summarize` |
 | Mind map | `mindmap` | summary | summary | `mindmap` | `mindmap` |
 | Video analytics | `video_analytics` | `video_sources` | – (parallel with the audio stages) | `va` | `video_analytics` (see note) |
@@ -646,14 +646,14 @@ transcript files, so later stages can read them as they do a file transcript.
 
 ### POST /correct-transcript
 
-*Windows only.* Corrects ASR errors (words that sound the same or similar but make no
+Corrects ASR errors (words that sound the same or similar but make no
 sense in context) in the session's transcript with the `text_gen` LLM. Run
 `/transcribe` first; the stages after it read the corrected transcript. Each edit the
 LLM proposes is checked before it is applied, and timestamps, speakers and segment
 order never change. The transcript as ASR wrote it is kept in
 `<session>/raw/asr_correction_original/`, and every call starts from it, so calling
 again replaces the earlier correction. The applied and rejected edits are saved to
-`<session>/raw/asr_corrections.json` (`GET /api/v1/sessions/{session_id}/artifacts/correct`).
+`<session>/raw/asr_corrections.json` (on Windows also via `GET /api/v1/sessions/{session_id}/artifacts/correct`).
 Requires the `asr_correction` feature (off by default).
 
 **Request body:** `{"session_id": "20261208-101500-1a2b"}`

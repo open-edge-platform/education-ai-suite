@@ -7,6 +7,7 @@ REGISTRY: true
 
 features:
   asr:                { enabled: true }
+  asr_correction:     { enabled: false }
   summary:            { enabled: true }
   mindmap:            { enabled: true }
   topic_segmentation: { enabled: true }
@@ -129,6 +130,9 @@ audio_analyzer:
 
 mindmap:
   min_token: 20
+
+asr_correction:         # on/off lives in features.asr_correction; these are tuning knobs
+  batch_size: 40        # transcript segments per LLM call
 
 audio_preprocessing:
   chunking: true # false: transcribe and diarize the whole recording in one pass, funasr/paraformer-zh only
