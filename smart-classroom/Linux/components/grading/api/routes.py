@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi import Query
 from fastapi.responses import JSONResponse, Response
 
@@ -17,6 +17,7 @@ from api.schemas import (
     TaskLogResponse,
     TaskSummaryJsonResponse,
     HealthResponse,
+    PaperUploadResponse,
     RubricListResponse,
     RubricUploadResponse,
     TaskListResponse,
@@ -39,6 +40,7 @@ from services.grading_service_impl import (
     request_task_cancel as request_task_cancel_impl,
     request_task_pause as request_task_pause_impl,
     request_task_resume as request_task_resume_impl,
+    save_uploaded_papers,
     save_uploaded_rubric,
 )
 
@@ -91,6 +93,21 @@ def create_router(language: str) -> APIRouter:
         try:
             content = await file.read()
             return RubricUploadResponse(**save_uploaded_rubric(filename=file.filename, content=content))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"unexpected error: {exc}") from exc
+
+    @router.post("/papers/upload", response_model=PaperUploadResponse)
+    async def upload_papers(
+        files: list[UploadFile] = File(...),
+        batch_id: str | None = Form(None),
+    ) -> PaperUploadResponse:
+        try:
+            items = [(f.filename, await f.read()) for f in files]
+            return PaperUploadResponse(**save_uploaded_papers(items, batch_id=batch_id))
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:

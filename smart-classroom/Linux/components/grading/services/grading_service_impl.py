@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import traceback
+import uuid
 import yaml
 from datetime import datetime, timezone
 from pathlib import Path
@@ -128,6 +130,45 @@ def save_uploaded_rubric(filename: str, content: bytes) -> dict[str, Any]:
         "rubric_path": str(dest),
         "size_bytes": len(content),
     }
+
+
+_BATCH_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def save_uploaded_papers(files: list[tuple[str, bytes]], batch_id: str | None = None) -> dict[str, Any]:
+    if not files:
+        raise ValueError("no files uploaded")
+    papers_root = _data_root() / "papers"
+    if batch_id:
+        if not _BATCH_ID_RE.match(batch_id):
+            raise ValueError(f"invalid batch_id: {batch_id}")
+        batch_dir = papers_root / batch_id
+        if not batch_dir.is_dir():
+            raise KeyError(f"batch not found: {batch_id}")
+    else:
+        batch_id = datetime.now().strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:6]
+        batch_dir = papers_root / batch_id
+
+    checked: list[tuple[str, bytes]] = []
+    for filename, content in files:
+        name = Path(str(filename or "")).name.strip()
+        if not name or not name.lower().endswith(".pdf") or name.startswith("."):
+            raise ValueError(f"not a PDF file: {filename}")
+        if not content.startswith(b"%PDF"):
+            raise ValueError(f"not a valid PDF: {name}")
+        if any(n == name for n, _ in checked) or (batch_dir / name).exists():
+            raise ValueError(f"duplicate paper: {name}")
+        checked.append((name, content))
+
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    saved = []
+    for name, content in checked:
+        # directory tasks only scan *.pdf; avoid exposing a partial file
+        tmp = batch_dir / f".{name}.part"
+        tmp.write_bytes(content)
+        tmp.replace(batch_dir / name)
+        saved.append({"filename": name, "student_id": Path(name).stem, "size_bytes": len(content)})
+    return {"batch_id": batch_id, "paper_path": str(batch_dir.resolve()), "files": saved}
 
 
 def get_rubric_content(filename: str) -> dict[str, Any]:

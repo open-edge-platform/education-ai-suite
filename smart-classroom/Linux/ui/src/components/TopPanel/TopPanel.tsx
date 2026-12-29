@@ -7,7 +7,7 @@ import SettingsModal from '../Menu/SettingsButton';
 import { useTranslation } from 'react-i18next';
 import type { FeatureGuard } from '../../utils/featureGuards';
 
-type Screen = 'main' | 'content-search' | 'course-prep';
+type Screen = 'main' | 'content-search' | 'course-prep' | 'grading';
 
 interface TopPanelProps {
   projectName: string;
@@ -38,6 +38,7 @@ const TopPanel: React.FC<TopPanelProps> = ({
   // Show Content Search UI if either content_search OR qa feature is enabled
   const hasContentSearchFeatures = featureGuard.hasFeature('content_search') || featureGuard.hasFeature('qa');
   const hasCoursePrepFeature = featureGuard.hasFeature('course_prep');
+  const hasGradingFeature = featureGuard.hasFeature('grading');
 
   // Close nav menu when clicking outside
   useEffect(() => {
@@ -120,6 +121,15 @@ const TopPanel: React.FC<TopPanelProps> = ({
               <span className="menu-icon">🔍</span>
               <span className={!hasContentSearchFeatures ? 'disabled' : ''}>{t('contentSearch.title', 'Content Search')}</span>
             </li>
+            {hasGradingFeature && (
+              <li
+                className={activeScreen === 'grading' ? 'active' : ''}
+                onClick={() => handleNavItemClick(() => setActiveScreen('grading'))}
+              >
+                <span className="menu-icon">📝</span>
+                <span>{t('grading.title', 'Grading')}</span>
+              </li>
+            )}
           </ul>
         </div>
       )}
@@ -133,6 +143,21 @@ const TopPanel: React.FC<TopPanelProps> = ({
           {renderNavMenu()}
           <img src={BrandSlot} alt="Intel Logo" className="logo" />
           <span className="app-title">{t('coursePrep.title', 'Course Preparation')}</span>
+        </div>
+        <div className="action-slot">
+          <LanguageSwitcher />
+        </div>
+      </header>
+    );
+  }
+
+  if (activeScreen === 'grading') {
+    return (
+      <header className="top-panel">
+        <div className="brand-slot">
+          {renderNavMenu()}
+          <img src={BrandSlot} alt="Intel Logo" className="logo" />
+          <span className="app-title">{t('grading.title', 'Grading')}</span>
         </div>
         <div className="action-slot">
           <LanguageSwitcher />

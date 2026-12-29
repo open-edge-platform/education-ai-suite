@@ -3,6 +3,7 @@ import TopPanel from './components/TopPanel/TopPanel';
 import HeaderBar from './components/Header/Header';
 import Body from './components/common/Body';
 import CoursePrepScreen from './components/CoursePrep/CoursePrepScreen';
+import GradingScreen from './components/Grading/GradingScreen';
 import Footer from './components/Footer/Footer';
 import ReportPanel from './components/ReportPanel';
 import './App.css';
@@ -26,7 +27,7 @@ const App: React.FC = () => {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [backendStatus, setBackendStatus] = useState<'checking' | 'available' | 'unavailable'>('checking');
-  const [activeScreen, setActiveScreen] = useState<'main' | 'content-search' | 'course-prep'>('main');
+  const [activeScreen, setActiveScreen] = useState<'main' | 'content-search' | 'course-prep' | 'grading'>('main');
   useVideoPipelineMonitor();
   // Both pipelines are driven from here, not from the panels that display them,
   // so they keep running while the user moves around the UI.
@@ -57,6 +58,8 @@ const App: React.FC = () => {
       setActiveScreen('content-search');
     } else if (!hasMainFeature && guard.hasFeature('course_prep')) {
       setActiveScreen('course-prep');
+    } else if (!hasMainFeature && guard.hasFeature('grading')) {
+      setActiveScreen('grading');
     }
   }, [featuresLoaded, guard]);
 
@@ -182,14 +185,19 @@ const App: React.FC = () => {
       )}
       {/* Stays mounted behind Course Preparation so a running pipeline and its
           panels keep their state. */}
-      <div style={{ display: activeScreen === 'course-prep' ? 'none' : 'contents' }}>
+      <div style={{ display: activeScreen === 'course-prep' || activeScreen === 'grading' ? 'none' : 'contents' }}>
         <div className="main-content">
-          <Body isModalOpen={isSettingsOpen} activeScreen={activeScreen === 'course-prep' ? 'main' : activeScreen} featureGuard={guard} hasMainFeatures={hasMainFeatures} />
+          <Body isModalOpen={isSettingsOpen} activeScreen={activeScreen === 'course-prep' || activeScreen === 'grading' ? 'main' : activeScreen} featureGuard={guard} hasMainFeatures={hasMainFeatures} />
         </div>
       </div>
       {activeScreen === 'course-prep' && (
         <div className="main-content">
           <CoursePrepScreen />
+        </div>
+      )}
+      {activeScreen === 'grading' && (
+        <div className="main-content">
+          <GradingScreen />
         </div>
       )}
       <Footer />

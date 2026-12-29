@@ -23,6 +23,18 @@ class RubricGenerateResponse(BaseModel):
     template_applied: bool
 
 
+class PaperUploadFile(BaseModel):
+    filename: str
+    student_id: str
+    size_bytes: int
+
+
+class PaperUploadResponse(BaseModel):
+    batch_id: str
+    paper_path: str
+    files: list[PaperUploadFile]
+
+
 class RubricUploadResponse(BaseModel):
     status: str
     filename: str
