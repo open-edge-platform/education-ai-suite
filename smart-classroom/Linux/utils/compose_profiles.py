@@ -63,6 +63,7 @@ STARTUP_MODELS_CONFIG_DEFAULT = "/opt/startup-models.yaml"
 # text-gen: every feature that calls the text_gen VLM capability.
 _FEATURE_PROFILES: Dict[str, FrozenSet[str]] = {
     "asr":                 frozenset({"asr"}),
+    "asr_correction":      frozenset({"asr", "text-gen"}),
     "summary":             frozenset({"asr", "text-gen"}),
     "mindmap":             frozenset({"asr", "text-gen"}),
     "topic_segmentation":  frozenset({"asr", "text-gen"}),
