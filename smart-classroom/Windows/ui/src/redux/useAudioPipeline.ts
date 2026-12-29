@@ -10,6 +10,8 @@ import {
 import {
   startTranscription,
   transcriptionComplete,
+  clearCorrectionStartRequest,
+  correctionDone,
   clearSummaryStartRequest,
   firstSummaryToken,
   summaryStreamComplete,
@@ -32,18 +34,19 @@ import {
   setMindmap,
   setError as setMindmapError,
 } from './slices/mindmapSlice';
-import { streamTranscript, streamSummary, fetchMindmap } from '../services/api';
+import { streamTranscript, streamSummary, fetchMindmap, correctTranscript } from '../services/api';
 import { useFeatureConfig } from '../hooks/useFeatureConfig';
 
 // Guards against a second run for the same session surviving a remount of the
 // hook (React StrictMode mounts effects twice in development).
 const activeTranscriptSessions = new Set<string>();
+const activeCorrectionSessions = new Set<string>();
 const activeSummarySessions = new Set<string>();
 const activeMindmapSessions = new Set<string>();
 
 /**
- * Drives the audio pipeline — transcript stream, then summary stream, then the
- * mind-map fetch — along with the audioStatus transitions the rest of the UI
+ * Drives the audio pipeline — transcript stream, then the transcript correction
+ * when it is enabled, then summary stream, then the mind-map fetch — along with the audioStatus transitions the rest of the UI
  * reads (upload gate, notifications, report auto-generation).
  *
  * This deliberately lives outside the tab components. LeftPanel mounts each tab
@@ -60,16 +63,18 @@ const activeMindmapSessions = new Set<string>();
  */
 export function useAudioPipeline() {
   useTranscriptStage();
+  useCorrectionStage();
   useSummaryStage();
   useMindmapStage();
 }
 
-/** Streams the transcript, then hands off to the summary stage. */
+/** Streams the transcript, then hands off to the correction or summary stage. */
 function useTranscriptStage() {
   const dispatch = useAppDispatch();
   const { guard, loaded: featuresLoaded } = useFeatureConfig();
   const hasAsrFeature = featuresLoaded && guard.hasFeature('asr');
   const hasSummaryFeature = featuresLoaded && guard.hasFeature('summary');
+  const hasCorrectionFeature = featuresLoaded && guard.hasFeature('asr_correction');
 
   const aiProcessing = useAppSelector((s) => s.ui.aiProcessing);
   const uploadedAudioPath = useAppSelector((s) => s.ui.uploadedAudioPath);
@@ -83,9 +88,11 @@ function useTranscriptStage() {
   const segmentsRef = useRef(segments);
   const teacherSpeakerRef = useRef(teacherSpeaker);
   const hasSummaryFeatureRef = useRef(hasSummaryFeature);
+  const hasCorrectionFeatureRef = useRef(hasCorrectionFeature);
   segmentsRef.current = segments;
   teacherSpeakerRef.current = teacherSpeaker;
   hasSummaryFeatureRef.current = hasSummaryFeature;
+  hasCorrectionFeatureRef.current = hasCorrectionFeature;
 
   const startedRef = useRef(false);
   const transcriptionStartedRef = useRef(false);
@@ -124,7 +131,7 @@ function useTranscriptStage() {
     activeTranscriptSessions.add(sessionId);
     finishedRef.current = false;
 
-    // Marks the transcript finished and starts the summary stage. Runs at most
+    // Marks the transcript finished and starts the next stage. Runs at most
     // once per session, whether the stream ended, errored or failed outright.
     const finalizeTranscript = () => {
       if (finishedRef.current) return;
@@ -132,7 +139,10 @@ function useTranscriptStage() {
       dispatch(finishTranscript());
 
       setTimeout(() => {
-        dispatch(transcriptionComplete({ enableSummary: hasSummaryFeatureRef.current }));
+        dispatch(transcriptionComplete({
+          enableSummary: hasSummaryFeatureRef.current,
+          enableCorrection: hasCorrectionFeatureRef.current,
+        }));
       }, 150);
     };
 
@@ -241,6 +251,40 @@ function useTranscriptStage() {
 
     run();
   }, [hasAsrFeature, aiProcessing, uploadedAudioPath, sessionId, transcriptionDone, dispatch]);
+}
+
+/**
+ * Corrects the transcript files in place, then hands off to the summary stage.
+ * The transcript already on screen stays as ASR streamed it; the correction is
+ * for the stages that read the files. Success or failure, the chain goes on.
+ */
+function useCorrectionStage() {
+  const dispatch = useAppDispatch();
+
+  const shouldStartCorrection = useAppSelector((s) => s.ui.shouldStartCorrection);
+  const sessionId = useAppSelector((s) => s.ui.sessionId);
+
+  // A reset or a new session while the request is in flight must not have the
+  // old session's result move the new one's pipeline along.
+  const currentSessionRef = useRef(sessionId);
+  currentSessionRef.current = sessionId;
+
+  useEffect(() => {
+    if (!shouldStartCorrection || !sessionId) return;
+    if (activeCorrectionSessions.has(sessionId)) return;
+
+    activeCorrectionSessions.add(sessionId);
+    dispatch(clearCorrectionStartRequest());
+
+    (async () => {
+      try {
+        await correctTranscript(sessionId);
+      } finally {
+        activeCorrectionSessions.delete(sessionId);
+        if (currentSessionRef.current === sessionId) dispatch(correctionDone());
+      }
+    })();
+  }, [shouldStartCorrection, sessionId, dispatch]);
 }
 
 /** Streams the summary, then hands off to the mind-map stage. */

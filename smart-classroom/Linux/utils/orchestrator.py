@@ -12,6 +12,7 @@ from utils import session_store
 from utils.session_paths import SessionPaths
 from utils.session_log import session_log_handler, bind_session
 from utils.stage_tracker import stage_tracker
+from components.asr_postprocess.session_correction import run_session_correction_isolated
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +136,13 @@ def _run_audio_chain(session_id: str, request: dict, stages: list) -> None:
         _touch_heartbeat(session_id)
         with stage_tracker(session_id, "transcribe"):
             _drain(pipeline.run_transcription(tr))
+        _await_pending_writes()
+
+    if "correct" in stages:
+        _check_cancel(session_id)
+        _touch_heartbeat(session_id)
+        with stage_tracker(session_id, "correct") as stage:
+            run_session_correction_isolated(session_id, stage)
         _await_pending_writes()
 
     if "summarize" in stages:

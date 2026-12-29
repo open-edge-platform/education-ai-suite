@@ -1,5 +1,6 @@
 import logging
 
+from .asr_correction_feature import AsrCorrectionFeature
 from .asr_feature import ASRFeature
 from .content_gen_feature import ContentGenFeature
 from .content_search_feature import ContentSearchFeature
@@ -16,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 _BUILTIN_FEATURES = [
     ASRFeature,
+    AsrCorrectionFeature,
     SummaryFeature,
     MindmapFeature,
     SegmentationFeature,

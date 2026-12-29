@@ -170,6 +170,7 @@
     "generatingMindmap": "正在生成思维导图",
     "streamingSummary": "正在传输摘要",
     "loadingTranscript": "正在加载转录",
+    "correctingTranscript": "正在纠正转录文本",
     "analyzingAudio": "正在分析音频",
     "summaryReady": "摘要准备就绪",
     "mindmapReady": "思维导图准备就绪",

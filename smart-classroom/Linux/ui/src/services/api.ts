@@ -545,6 +545,32 @@ export async function* streamSummary(sessionId: string, opts: StreamOptions = {}
   yield { type: 'done' };
 }
 
+/**
+ * Correct the finished session's transcript files in place with the LLM.
+ *
+ * Never throws: the correction only improves what the stages after it read, so
+ * a failure is logged and the pipeline goes on with the transcript as ASR wrote
+ * it. The backend records the stage as failed itself.
+ */
+export async function correctTranscript(sessionId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${BASE_URL}/correct-transcript`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId }),
+    });
+    if (!res.ok) {
+      console.warn('Transcript correction failed:', await errorDetail(res, `${res.status}`));
+      return false;
+    }
+    const data: { status?: string } = await res.json();
+    return data.status !== 'failed';
+  } catch (e) {
+    console.warn('Transcript correction failed:', e);
+    return false;
+  }
+}
+
 export async function fetchMindmap(sessionId: string): Promise<string> {
   const response = await fetch(`${BASE_URL}/mindmap`, {
     method: "POST",
@@ -1066,7 +1092,7 @@ export async function createSession(): Promise<{ sessionId: string }> {
   });
 }
 
-export type SessionStage = 'transcribe' | 'summarize' | 'mindmap' | 'segmentation' | 'video_analytics';
+export type SessionStage = 'transcribe' | 'correct' | 'summarize' | 'mindmap' | 'segmentation' | 'video_analytics';
 export type IngestArtifactStatus = 'pending' | 'queued' | 'in_progress' | 'ready' | 'failed' | 'skipped';
 export type SessionIngestStatus = 'pending' | 'in_progress' | 'ready' | 'failed' | 'skipped';
 

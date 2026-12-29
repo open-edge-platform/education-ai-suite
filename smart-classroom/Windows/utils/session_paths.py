@@ -78,6 +78,15 @@ class SessionPaths:
         return SessionPaths.raw_dir(session_id) / "asr_events.jsonl"
 
     @staticmethod
+    def asr_corrections_path(session_id: str) -> Path:
+        return SessionPaths.raw_dir(session_id) / "asr_corrections.json"
+
+    @staticmethod
+    def asr_correction_original_dir(session_id: str) -> Path:
+        """Transcript files as ASR wrote them, kept so correction can be re-run."""
+        return SessionPaths.raw_dir(session_id) / "asr_correction_original"
+
+    @staticmethod
     def va_dir(session_id: str) -> Path:
         return SessionPaths.raw_dir(session_id) / "va"
 

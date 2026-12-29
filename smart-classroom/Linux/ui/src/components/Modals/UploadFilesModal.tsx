@@ -296,6 +296,7 @@ const UploadFilesModal: React.FC<UploadFilesModalProps> = ({ isOpen, onClose, fe
 
       const stages: SessionStage[] = [];
       if (hasAudioFile && featureGuard.hasFeature('asr')) stages.push('transcribe');
+      if (hasAudioFile && featureGuard.hasFeature('asr') && featureGuard.hasFeature('asr_correction')) stages.push('correct');
       if (hasAudioFile && featureGuard.hasFeature('summary')) stages.push('summarize');
       if (hasVideoFiles && hasVideoAnalyticsFeature) stages.push('video_analytics');
       if (stages.length > 0) {

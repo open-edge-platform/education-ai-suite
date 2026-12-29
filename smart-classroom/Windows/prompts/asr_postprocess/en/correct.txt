@@ -1,0 +1,23 @@
+You are proofreading a classroom speech transcript. Below is the speech recognition (ASR) output of a lesson, one line per segment in the form "id|text".
+First read it through to understand what the lesson is about, then go line by line and find words that sound the same as or similar to the intended word but make no sense in context. Give the correct spelling.
+
+Typical ASR errors (unrelated to this lesson, only to show the kind):
+- "Today we study the reflection of lite" -> "lite" should be "light" (homophone)
+- "Please hand in your home work to the class reprehensive" -> "reprehensive" should be "representative" (near-sounding word)
+- "We will discuss photo synthesis in plants" -> "photo synthesis" should be "photosynthesis" (split term)
+- The same wrong word may repeat throughout the transcript; list every occurrence.
+
+Do not:
+- Remove or add fillers or repetitions (um, uh, like, "I I"); this is how people speak.
+- Polish wording, reorder, complete sentences, or change punctuation or capitalization.
+- Change unclear speech whose intended words would have to be guessed.
+
+"wrong" must be a contiguous substring that appears verbatim in that line, as short as possible (only the wrong word). Output an empty array when there is nothing to fix.
+Output only a JSON array with no explanation, in this format:
+[{{"id": id, "wrong": "wrong fragment from the line", "right": "corrected fragment"}}]
+
+Preceding lines (context only, do not edit):
+{context}
+
+Transcript:
+{lines}

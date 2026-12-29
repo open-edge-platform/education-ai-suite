@@ -51,6 +51,35 @@ def test_va_writes_class_statistics(client):
     assert "duration_sec" not in stats
 
 
+# The correct stage's record opens from the history like any other stage output.
+def test_correction_record_is_an_artifact(client):
+    from utils.session_paths import SessionPaths
+
+    data, client = _create(client, ["va"],
+                           video_sources={"front": "rtsp://127.0.0.1:8554/live"})
+    session_id = data["session_id"]
+    state, _ = _await_status(client, session_id)
+    assert state == "completed"
+
+    record = {"batches": 1, "failed_batches": 0, "segments": 2,
+              "applied": [{"id": 0, "start": 1.0, "wrong": "慧", "right": "会",
+                           "before": "慧倾听", "after": "会倾听"}],
+              "rejected": []}
+    path = SessionPaths.asr_corrections_path(session_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+
+    resp = client.get(f"/api/v1/sessions/{session_id}/artifacts")
+    assert resp.status_code == 200, resp.text
+    listed = {a["stage"]: a for a in resp.json()["artifacts"]}
+    assert listed["correct"]["kind"] == "corrections"
+    assert listed["correct"]["filename"] == "asr_corrections.json"
+
+    resp = client.get(f"/api/v1/sessions/{session_id}/artifacts/correct")
+    assert resp.status_code == 200, resp.text
+    assert json.loads(resp.json()["content"])["applied"][0]["after"] == "会倾听"
+
+
 # A file source's length is recorded, as the UI's /store-video-duration does,
 # so the report has a video duration to fall back on.
 def test_va_records_file_video_duration(client, tmp_path, monkeypatch):

@@ -66,6 +66,7 @@ UI is installed. Call `GET /features` to find out which features are enabled; th
 | Feature id | Routes it mounts |
 |---|---|
 | `asr` | `/upload-audio`, `/transcribe`, `/devices` and `/stop-mic` (Windows), `/live-transcript` (Linux) |
+| `asr_correction` | `/correct-transcript` |
 | `summary` | `/summarize` |
 | `mindmap` | `/mindmap` |
 | `topic_segmentation` | `/content-segmentation` |
@@ -141,6 +142,7 @@ All paths are on port `8000` unless stated otherwise. The Windows and Linux colu
 |---|---|---|:-:|:-:|---|
 | POST | `/upload-audio` | Upload an audio file | ✓ | ✓ | [below](#post-upload-audio) |
 | POST | `/transcribe` | Transcribe audio (NDJSON stream) | ✓ | ✓ | [below](#post-transcribe) |
+| POST | `/correct-transcript` | Correct ASR errors in the transcript with the LLM | ✓ | ✓ | [below](#post-correct-transcript) |
 | GET | `/devices` | List microphone devices | ✓ | – | [below](#get-devices) |
 | POST | `/stop-mic` | Stop microphone recording | ✓ | – | [below](#post-stop-mic) |
 | POST | `/live-transcript` | Save a transcript produced in the browser | – | ✓ | [below](#post-live-transcript) |
@@ -257,6 +259,7 @@ All paths are on port `8000` unless stated otherwise. The Windows and Linux colu
 | Stage | Feature | Input | Runs after | Windows name | Linux name |
 |---|---|---|---|---|---|
 | Transcription | `asr` | `audio_path` | – | `transcribe` | `transcribe` |
+| Transcript correction (optional) | `asr_correction` | transcript | transcription | `correct` | `correct` |
 | Summary | `summary` | transcript | transcription | `summarize` | `summarize` |
 | Mind map | `mindmap` | summary | summary | `mindmap` | `mindmap` |
 | Video analytics | `video_analytics` | `video_sources` | – (parallel with the audio stages) | `va` | `video_analytics` (see note) |
@@ -270,6 +273,11 @@ Notes:
   `segmentation`). It accepts `video_analytics` but does not start video
   analytics; start the pipelines with the [VA Pipeline API](va-pipeline/va-pipeline-api.md).
   On Linux, generate the report with `POST /report/generate`.
+- `correct` fixes ASR errors in the transcript files in place, so the stages after it
+  read the corrected text. If it fails, it is marked `failed` and the other stages
+  run on the transcript as ASR wrote it. See [`/correct-transcript`](#post-correct-transcript).
+- `process` runs every requested stage whether or not its feature is enabled in
+  `config.yaml`; the `features` flags control what the UI and `GET /features` offer.
 - The backend does not add a stage's dependencies to the list for you. List all the
   stages you need, for example `["transcribe", "summarize", "mindmap"]` for a mind map.
 
@@ -498,6 +506,7 @@ run, read from `<session>/logs/stage_events.jsonl`.
 | `stage` | `kind` | File |
 |---|---|---|
 | `transcribe` | `transcript` | `raw/transcription.txt` |
+| `correct` | `corrections` | `raw/asr_corrections.json` |
 | `summarize` | `markdown` | `result/summary.md` |
 | `mindmap` | `mindmap` | `result/mindmap.mmd` (Mermaid) |
 | `va` | `stats` | `raw/va/class_statistics.json` |
@@ -634,6 +643,32 @@ transcript files, so later stages can read them as they do a file transcript.
 | `language` | string | No | Detected language. |
 
 **Errors:** `400` if `segments` is empty.
+
+### POST /correct-transcript
+
+Corrects ASR errors (words that sound the same or similar but make no
+sense in context) in the session's transcript with the `text_gen` LLM. Run
+`/transcribe` first; the stages after it read the corrected transcript. Each edit the
+LLM proposes is checked before it is applied, and timestamps, speakers and segment
+order never change. The transcript as ASR wrote it is kept in
+`<session>/raw/asr_correction_original/`, and every call starts from it, so calling
+again replaces the earlier correction. The applied and rejected edits are saved to
+`<session>/raw/asr_corrections.json` (on Windows also via `GET /api/v1/sessions/{session_id}/artifacts/correct`).
+Requires the `asr_correction` feature (off by default).
+
+**Request body:** `{"session_id": "20261208-101500-1a2b"}`
+
+**Response `200`:** `{"session_id", "status", "batches", "failed_batches", "elapsed_sec", "applied", "rejected"}`.
+`status` is `done`, `partial` or `failed`; `applied` lists the edits applied (`id`, `start`, `wrong`, `right`);
+`rejected` is the number of proposed edits that did not pass the checks.
+
+**Errors**
+
+| Status | When |
+|---|---|
+| `400` | Invalid `session_id`. |
+| `404` | The session has no transcript. |
+| `500` | `{"detail": "Transcript correction failed: ..."}` |
 
 ### POST /summarize
 
